@@ -39,11 +39,17 @@ test:image:
     - build:image
   script:
     - docker pull "$IMAGE_TAG"
-    - ': "${CI_APP_KEY:?Set CI_APP_KEY as a masked CI/CD variable}"'
+    - |
+      if [ -n "${CI_APP_KEY:-}" ]; then
+        TEST_APP_KEY="$CI_APP_KEY"
+      else
+        TEST_APP_KEY="base64:$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
+      fi
+      export TEST_APP_KEY
     - |
       docker run --rm \
         -e APP_ENV=testing \
-        -e APP_KEY="$CI_APP_KEY" \
+        -e APP_KEY="$TEST_APP_KEY" \
         -e DB_CONNECTION=sqlite \
         -e DB_DATABASE=:memory: \
         "$IMAGE_TAG" sh -lc "composer install --dev --prefer-dist --no-interaction --no-progress && vendor/bin/phpunit"
@@ -51,7 +57,7 @@ test:image:
       container="sami-smoke-$CI_PIPELINE_ID-$CI_JOB_ID"
       docker run -d --name "$container" \
         -e APP_ENV=testing \
-        -e APP_KEY="$CI_APP_KEY" \
+        -e APP_KEY="$TEST_APP_KEY" \
         -e DB_CONNECTION=sqlite \
         -e DB_DATABASE=:memory: \
         "$IMAGE_TAG"
