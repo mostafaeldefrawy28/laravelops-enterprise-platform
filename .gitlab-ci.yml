@@ -1,4 +1,5 @@
 stages:
+  - lint
   - build
   - test
   - deploy
@@ -20,6 +21,40 @@ variables:
     DOCKER_TLS_CERTDIR: ""
   before_script:
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+
+lint:yaml:
+  image: alpine:3.20
+  stage: lint
+  before_script:
+    - apk add --no-cache yamllint
+  script:
+    - |
+      yamllint -d "{extends: relaxed, rules: {line-length: disable}}" \
+        .gitlab-ci.yml docker-compose.yml argo/*.yaml k8s/*.yaml
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+lint:compose:
+  image: docker:27
+  stage: lint
+  variables:
+    APP_KEY: "base64:local-ci-lint-key"
+    DB_PASSWORD: "local-ci-lint-password"
+    MYSQL_ROOT_PASSWORD: "local-ci-lint-root-password"
+  script:
+    - docker compose config >/tmp/docker-compose.rendered.yml
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+lint:kubernetes:
+  image: alpine:3.20
+  stage: lint
+  before_script:
+    - apk add --no-cache kubectl
+  script:
+    - kubectl kustomize k8s >/tmp/k8s.rendered.yaml
+  rules:
+    - if: $CI_COMMIT_BRANCH
 
 build:image:
   extends: .docker
@@ -86,8 +121,12 @@ deploy:kubernetes:
   script:
     - kubectl version --client
     - |
+      if [ -n "${KUBE_CONTEXT:-}" ]; then
+        kubectl config use-context "$KUBE_CONTEXT"
+      fi
+    - |
       if ! kubectl config current-context >/dev/null 2>&1; then
-        echo "No Kubernetes context is configured. Set KUBECONFIG as a GitLab CI/CD file variable or configure a GitLab Kubernetes agent context."
+        echo "No Kubernetes context is configured. Set KUBECONFIG as a GitLab CI/CD file variable, or set KUBE_CONTEXT for a GitLab Kubernetes agent context."
         exit 1
       fi
     - kubectl create namespace sami-website --dry-run=client -o yaml | kubectl apply -f -
@@ -107,8 +146,9 @@ deploy:kubernetes:
   environment:
     name: production
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($KUBECONFIG || $KUBE_CONTEXT)'
       when: manual
+    - when: never
 
 deploy:argocd:
   image: alpine:3.20
@@ -131,5 +171,6 @@ deploy:argocd:
   environment:
     name: production
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $ARGOCD_SERVER && $ARGOCD_USERNAME && $ARGOCD_PASSWORD'
       when: manual
+    - when: never

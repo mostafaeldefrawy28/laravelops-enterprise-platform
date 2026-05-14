@@ -48,25 +48,30 @@ docker compose up --build
 
 The pipeline does three things:
 
-1. Builds the Docker image.
-2. Pushes `$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA` and `latest`.
-3. Runs PHPUnit and a `/health` smoke test from the built image.
-4. Deploys manually to Kubernetes or Argo CD from the default branch.
+1. Lints YAML, Docker Compose, and Kubernetes Kustomize manifests.
+2. Builds the Docker image.
+3. Pushes `$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA` and `latest`.
+4. Runs PHPUnit and a `/health` smoke test from the built image.
+5. Deploys manually to Kubernetes or Argo CD from the default branch.
 
-Required GitLab variables for tests:
+Optional GitLab variables for tests:
 
 - `CI_APP_KEY` - masked Laravel app key for CI test containers.
 
 Required GitLab variables for direct Kubernetes deploy:
 
-- `KUBECONFIG` or a configured GitLab Kubernetes agent/context available to the runner.
+- `KUBECONFIG` as a file variable, or `KUBE_CONTEXT` for a GitLab Kubernetes agent context.
 - A pre-created `sami-secret` in the `sami-website` namespace.
+
+The `deploy:kubernetes` job is hidden until either `KUBECONFIG` or `KUBE_CONTEXT` exists.
 
 Required GitLab variables for Argo CD deploy:
 
 - `ARGOCD_SERVER`
 - `ARGOCD_USERNAME`
 - `ARGOCD_PASSWORD`
+
+The `deploy:argocd` job is hidden until all three Argo CD variables exist.
 
 ## Kubernetes
 
