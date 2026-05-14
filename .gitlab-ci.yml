@@ -75,14 +75,21 @@ test:image:
 
 deploy:kubernetes:
   image:
-    name: bitnami/kubectl:1.30
+    name: alpine:3.20
     entrypoint: [""]
   stage: deploy
   needs:
     - build:image
     - test:image
+  before_script:
+    - apk add --no-cache kubectl
   script:
     - kubectl version --client
+    - |
+      if ! kubectl config current-context >/dev/null 2>&1; then
+        echo "No Kubernetes context is configured. Set KUBECONFIG as a GitLab CI/CD file variable or configure a GitLab Kubernetes agent context."
+        exit 1
+      fi
     - kubectl create namespace sami-website --dry-run=client -o yaml | kubectl apply -f -
     - |
       if ! kubectl -n sami-website get secret sami-secret >/dev/null 2>&1; then
@@ -114,6 +121,9 @@ deploy:argocd:
     - curl -sSL -o /usr/local/bin/argocd "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
     - chmod +x /usr/local/bin/argocd
   script:
+    - ': "${ARGOCD_SERVER:?Set ARGOCD_SERVER to your Argo CD server host, for example argocd.example.com}"'
+    - ': "${ARGOCD_USERNAME:?Set ARGOCD_USERNAME as a CI/CD variable}"'
+    - ': "${ARGOCD_PASSWORD:?Set ARGOCD_PASSWORD as a masked CI/CD variable}"'
     - argocd login "$ARGOCD_SERVER" --username "$ARGOCD_USERNAME" --password "$ARGOCD_PASSWORD" --grpc-web
     - argocd app set sami-website --kustomize-image "sami-website=$IMAGE_TAG" --grpc-web
     - argocd app sync sami-website --grpc-web
