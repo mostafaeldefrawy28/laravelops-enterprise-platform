@@ -60,10 +60,32 @@ Optional GitLab variables for tests:
 
 Required GitLab variables for direct Kubernetes deploy:
 
-- `KUBECONFIG` as a file variable, or `KUBE_CONTEXT` for a GitLab Kubernetes agent context.
+- `KUBECONFIG` as a file variable, `KUBECONFIG_B64` as a masked text variable, or `KUBE_CONTEXT` for a GitLab Kubernetes agent context.
 - A pre-created `sami-secret` in the `sami-website` namespace.
 
-The `deploy:kubernetes` job is hidden until either `KUBECONFIG` or `KUBE_CONTEXT` exists.
+The `deploy:kubernetes` job is hidden until `KUBECONFIG`, `KUBECONFIG_B64`, or `KUBE_CONTEXT` exists.
+
+If you use a local minikube kubeconfig, flatten it before adding it to GitLab so it contains certificate data instead of paths to files on your laptop:
+
+```bash
+kubectl config view --minify --flatten --raw > kubeconfig-flat.yaml
+```
+
+Then add it in GitLab:
+
+1. Go to `Settings > CI/CD > Variables`.
+2. Add a variable named `KUBECONFIG`.
+3. Set the type to `File`.
+4. Paste the full contents of `kubeconfig-flat.yaml`.
+5. Mark it `Protected` if you only deploy from protected branches, and mark it `Masked` only if GitLab accepts the value.
+
+Alternatively, store the same file as base64:
+
+```bash
+base64 -w 0 kubeconfig-flat.yaml
+```
+
+Add the output as a masked text variable named `KUBECONFIG_B64`.
 
 Required GitLab variables for Argo CD deploy:
 
