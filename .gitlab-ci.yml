@@ -123,6 +123,11 @@ deploy:kubernetes:
     - apk add --no-cache kubectl
   script:
     - |
+      if [ "${DEPLOY_KUBERNETES_ENABLED:-false}" != "true" ]; then
+        echo "Set DEPLOY_KUBERNETES_ENABLED=true in GitLab CI/CD variables before running this manual deploy job."
+        exit 1
+      fi
+    - |
       if [ -n "${KUBECONFIG_B64:-}" ]; then
         echo "$KUBECONFIG_B64" | base64 -d > /tmp/kubeconfig
         export KUBECONFIG=/tmp/kubeconfig
@@ -174,7 +179,7 @@ deploy:kubernetes:
   environment:
     name: production
   rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DEPLOY_KUBERNETES_ENABLED == "true" && ($KUBECONFIG || $KUBECONFIG_B64 || $KUBE_CONTEXT)'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       when: manual
     - when: never
 
