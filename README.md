@@ -60,10 +60,15 @@ Optional GitLab variables for tests:
 
 Required GitLab variables for direct Kubernetes deploy:
 
+- `DEPLOY_KUBERNETES_ENABLED=true` to show the manual direct Kubernetes deploy job.
 - `KUBECONFIG` as a file variable, `KUBECONFIG_B64` as a masked text variable, or `KUBE_CONTEXT` for a GitLab Kubernetes agent context.
 - A pre-created `sami-secret` in the `sami-website` namespace.
 
-The `deploy:kubernetes` job is hidden until `KUBECONFIG`, `KUBECONFIG_B64`, or `KUBE_CONTEXT` exists.
+The deploy job creates or updates the `gitlab-registry` image pull secret from GitLab's built-in registry variables before applying the manifests.
+
+The `deploy:kubernetes` job has the `local-kube` runner tag and is hidden until `DEPLOY_KUBERNETES_ENABLED=true` and one of `KUBECONFIG`, `KUBECONFIG_B64`, or `KUBE_CONTEXT` exists.
+
+GitLab SaaS shared runners cannot reach a minikube cluster running on your laptop. For minikube deploys, use a self-hosted GitLab runner on the same machine or network as minikube. For production, use a real cluster with an API endpoint reachable from GitLab, a GitLab Kubernetes agent context, or Argo CD.
 
 If you use a local minikube kubeconfig, flatten it before adding it to GitLab so it contains certificate data instead of paths to files on your laptop:
 

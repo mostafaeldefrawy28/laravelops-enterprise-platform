@@ -26,6 +26,8 @@ spec:
       labels:
         app: sami-laravel-app
     spec:
+      imagePullSecrets:
+        - name: gitlab-registry
       containers:
         - name: app
           image: sami-website:latest

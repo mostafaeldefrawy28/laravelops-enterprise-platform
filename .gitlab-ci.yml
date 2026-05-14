@@ -10,6 +10,7 @@ variables:
   IMAGE_TAG: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
   IMAGE_LATEST: "$CI_REGISTRY_IMAGE:latest"
   ARGOCD_VERSION: "v2.12.6"
+  DEPLOY_KUBERNETES_ENABLED: "false"
 
 .docker:
   image: docker:27
@@ -112,6 +113,8 @@ deploy:kubernetes:
   image:
     name: alpine:3.20
     entrypoint: [""]
+  tags:
+    - local-kube
   stage: deploy
   needs:
     - build:image
@@ -150,6 +153,12 @@ deploy:kubernetes:
       fi
     - kubectl create namespace sami-website --dry-run=client -o yaml | kubectl apply -f -
     - |
+      kubectl -n sami-website create secret docker-registry gitlab-registry \
+        --docker-server="$CI_REGISTRY" \
+        --docker-username="$CI_REGISTRY_USER" \
+        --docker-password="$CI_REGISTRY_PASSWORD" \
+        --dry-run=client -o yaml | kubectl apply -f -
+    - |
       if ! kubectl -n sami-website get secret sami-secret >/dev/null 2>&1; then
         echo "Missing Kubernetes secret sami-secret. Create it outside Git before deploying."
         exit 1
@@ -165,7 +174,7 @@ deploy:kubernetes:
   environment:
     name: production
   rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($KUBECONFIG || $KUBECONFIG_B64 || $KUBE_CONTEXT)'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DEPLOY_KUBERNETES_ENABLED == "true" && ($KUBECONFIG || $KUBECONFIG_B64 || $KUBE_CONTEXT)'
       when: manual
     - when: never
 
