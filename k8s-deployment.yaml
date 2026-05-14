@@ -1,0 +1,5 @@
+# Compatibility entrypoint for users who want a single command:
+# kubectl apply -k k8s
+#
+# The production-ready manifests live in the k8s/ directory so GitLab CI
+# and Argo CD can deploy them with Kustomize.

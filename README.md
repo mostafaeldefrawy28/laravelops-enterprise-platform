@@ -1,0 +1,119 @@
+# Sami Website DevOps Setup
+
+Laravel 6 application packaged with Docker, Docker Compose, GitLab CI/CD, Kubernetes, and Argo CD manifests.
+
+## Project Layout
+
+- `app/` - Laravel application source.
+- `Dockerfile` - Production image with PHP-FPM, Nginx, Composer dependencies, and Supervisor.
+- `docker-compose.yml` - Local app + MySQL stack.
+- `docker/` - Nginx, Supervisor, and container entrypoint files.
+- `.gitlab-ci.yml` - GitLab pipeline that builds, tests, pushes, and deploys the image.
+- `k8s/` - Kustomize Kubernetes manifests.
+- `argo/application.yaml` - Argo CD Application manifest.
+- `kaiangro_sami.sql` - Local MySQL seed dump for Docker Compose.
+
+## Run Locally
+
+Create a local environment file first:
+
+```bash
+cp .env.example .env
+```
+
+Set these values in `.env` before starting Compose:
+
+- `APP_KEY`
+- `DB_PASSWORD`
+- `MYSQL_ROOT_PASSWORD`
+
+```bash
+docker compose up --build
+```
+
+Open:
+
+```text
+http://localhost:8081
+```
+
+The MySQL container creates the `kaiangro_sami` database and imports `kaiangro_sami.sql` on first startup. To re-import from scratch:
+
+```bash
+docker compose down -v
+docker compose up --build
+```
+
+## GitLab CI/CD
+
+The pipeline does three things:
+
+1. Builds the Docker image.
+2. Pushes `$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA` and `latest`.
+3. Runs PHPUnit and a `/health` smoke test from the built image.
+4. Deploys manually to Kubernetes or Argo CD from the default branch.
+
+Required GitLab variables for tests:
+
+- `CI_APP_KEY` - masked Laravel app key for CI test containers.
+
+Required GitLab variables for direct Kubernetes deploy:
+
+- `KUBECONFIG` or a configured GitLab Kubernetes agent/context available to the runner.
+- A pre-created `sami-secret` in the `sami-website` namespace.
+
+Required GitLab variables for Argo CD deploy:
+
+- `ARGOCD_SERVER`
+- `ARGOCD_USERNAME`
+- `ARGOCD_PASSWORD`
+
+## Kubernetes
+
+Before production, update these values:
+
+- `k8s/configmap.yaml`: set the real `APP_URL`.
+- `argo/application.yaml`: verify `repoURL` and `targetRevision`.
+
+Do not commit real Kubernetes secrets. Use External Secrets, Sealed Secrets, or create the secret outside Git:
+
+```bash
+kubectl create namespace sami-website --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n sami-website create secret generic sami-secret \
+  --from-literal=APP_KEY='base64:replace-with-production-laravel-key' \
+  --from-literal=DB_USERNAME='laravel' \
+  --from-literal=DB_PASSWORD='replace-with-production-db-password' \
+  --from-literal=MYSQL_ROOT_PASSWORD='replace-with-production-root-password'
+```
+
+Deploy with:
+
+```bash
+kubectl apply -k k8s
+```
+
+Then update the image:
+
+```bash
+kubectl -n sami-website set image deployment/sami-laravel-app app=registry.gitlab.com/defo14/sami-website:latest
+```
+
+## Argo CD
+
+Apply the Argo CD application after confirming the repository URL:
+
+```bash
+kubectl apply -f argo/application.yaml
+```
+
+Argo CD will sync the manifests from `k8s/`.
+
+## Notes
+
+- Do not commit real `.env` files or production secrets.
+- Docker Compose imports the SQL dump automatically. Kubernetes uses a persistent MySQL volume; import existing data using a controlled database backup/restore process.
+- If the app shows a Laravel key error, generate a production key and update `APP_KEY` in your secret:
+
+```bash
+php artisan key:generate --show
+```

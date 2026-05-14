@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sami-config
+data:
+  APP_NAME: "Sami Website"
+  APP_ENV: "production"
+  APP_DEBUG: "false"
+  APP_URL: "https://samijarallah.com"
+  LOG_CHANNEL: "stack"
+  DB_CONNECTION: "mysql"
+  DB_HOST: "sami-mysql"
+  DB_PORT: "3306"
+  DB_DATABASE: "kaiangro_sami"
+  CACHE_DRIVER: "file"
+  QUEUE_CONNECTION: "sync"
+  SESSION_DRIVER: "file"
