@@ -119,11 +119,6 @@ deploy:kubernetes:
   script:
     - command -v kubectl
     - |
-      if [ "${DEPLOY_KUBERNETES_ENABLED:-false}" != "true" ]; then
-        echo "Set DEPLOY_KUBERNETES_ENABLED=true in GitLab CI/CD variables before running this manual deploy job."
-        exit 1
-      fi
-    - |
       if [ -n "${KUBECONFIG_B64:-}" ]; then
         echo "$KUBECONFIG_B64" | base64 -d > /tmp/kubeconfig
         export KUBECONFIG=/tmp/kubeconfig
