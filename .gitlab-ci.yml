@@ -149,26 +149,32 @@ deploy:kubernetes:
       fi
     - kubectl create namespace sami-website --dry-run=client -o yaml | kubectl apply -f -
     - |
+      REGISTRY_PULL_USER="${K8S_REGISTRY_USER:-$CI_REGISTRY_USER}"
+      REGISTRY_PULL_PASSWORD="${K8S_REGISTRY_PASSWORD:-$CI_REGISTRY_PASSWORD}"
       kubectl -n sami-website create secret docker-registry gitlab-registry \
         --docker-server="$CI_REGISTRY" \
-        --docker-username="$CI_REGISTRY_USER" \
-        --docker-password="$CI_REGISTRY_PASSWORD" \
+        --docker-username="$REGISTRY_PULL_USER" \
+        --docker-password="$REGISTRY_PULL_PASSWORD" \
         --dry-run=client -o yaml | kubectl apply -f -
     - |
       if ! kubectl -n sami-website get secret sami-secret >/dev/null 2>&1; then
         echo "Missing Kubernetes secret sami-secret. Create it outside Git before deploying."
         exit 1
       fi
-    - kubectl apply -k k8s
-    - kubectl -n sami-website set image deployment/sami-laravel-app app="$IMAGE_TAG"
     - |
-      if ! kubectl -n sami-website rollout status deployment/sami-laravel-app --timeout=180s; then
+      rm -rf /tmp/sami-k8s
+      cp -R k8s /tmp/sami-k8s
+      cd /tmp/sami-k8s
+      kustomize edit set image "sami-website=$IMAGE_TAG"
+      kubectl apply -k .
+    - |
+      if ! kubectl -n sami-website rollout status deployment/sami-laravel-app --timeout=600s; then
         kubectl -n sami-website rollout undo deployment/sami-laravel-app
-        kubectl -n sami-website rollout status deployment/sami-laravel-app --timeout=180s || true
+        kubectl -n sami-website rollout status deployment/sami-laravel-app --timeout=600s || true
         exit 1
       fi
   environment:
-    name: production
+    name: minikube
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       when: manual
