@@ -24,8 +24,7 @@ class CreateCommentsTable extends Migration
     {
         Schema::create('comments', function (Blueprint $table) {
             $table->bigIncrements('id');
-            // Foreign key to the blog the comment belongs to
-            $table->unsignedBigInteger('blog_id');
+            $table->integer('blog_id');
             $table->string('name');
             $table->text('comment');
             $table->timestamps();

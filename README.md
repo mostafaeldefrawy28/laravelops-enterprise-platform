@@ -5,7 +5,7 @@ Laravel 6 application packaged with Docker, Docker Compose, GitLab CI/CD, Kubern
 ## Project Layout
 
 - `app/` - Laravel application source.
-- `Dockerfile` - Production image with PHP-FPM, Nginx, Composer dependencies, and Supervisor.
+- `Dockerfile` - Production image with PHP-FPM, Nginx, Composer dependencies, and Supervisor. The container runs as `www-data` and listens on port `8080`.
 - `docker-compose.yml` - Local app + MySQL stack.
 - `docker/` - Nginx, Supervisor, and container entrypoint files.
 - `.gitlab-ci.yml` - GitLab pipeline that builds, tests, pushes, and deploys the image.
@@ -44,6 +44,12 @@ docker compose down -v
 docker compose up --build
 ```
 
+Apply any migrations that are newer than the SQL dump:
+
+```bash
+docker compose exec app php artisan migrate --force
+```
+
 ## GitLab CI/CD
 
 The pipeline does three things:
@@ -65,6 +71,7 @@ Required GitLab variables for direct Kubernetes deploy:
 - A pre-created `sami-secret` in the `sami-website` namespace.
 
 The deploy job creates or updates the `gitlab-registry` image pull secret from GitLab's built-in registry variables before applying the manifests.
+It also recreates and waits for the `sami-laravel-migrate` Kubernetes Job so database migrations run before the rollout is considered successful.
 
 The `deploy:kubernetes` job has the `local-kube` runner tag and is hidden until `DEPLOY_KUBERNETES_ENABLED=true` and one of `KUBECONFIG`, `KUBECONFIG_B64`, or `KUBE_CONTEXT` exists.
 
@@ -105,6 +112,7 @@ The `deploy:argocd` job is hidden until all three Argo CD variables exist.
 Before production, update these values:
 
 - `k8s/configmap.yaml`: set the real `APP_URL`.
+- `k8s/ingress.yaml`: set the production host, ingress class, and cert-manager issuer.
 - `argo/application.yaml`: verify `repoURL` and `targetRevision`.
 
 Do not commit real Kubernetes secrets. Use External Secrets, Sealed Secrets, or create the secret outside Git:
@@ -123,6 +131,13 @@ Deploy with:
 ```bash
 kubectl apply -k k8s
 ```
+
+The Kustomize deployment includes:
+
+- non-root Laravel app pods with token automount disabled and dropped Linux capabilities;
+- a migration Job for `php artisan migrate --force`;
+- a TLS Ingress for `samijarallah.com`;
+- an HPA and PodDisruptionBudget for safer operations.
 
 Then update the image:
 

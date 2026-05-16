@@ -1,8 +1,13 @@
 stages:
+  - validate
   - lint
-  - build
   - test
+  - build
+  - image-test
+  - security
+  - package
   - deploy
+  - notify
 
 variables:
   DOCKER_TLS_CERTDIR: "/certs"
@@ -11,6 +16,22 @@ variables:
   IMAGE_LATEST: "$CI_REGISTRY_IMAGE:latest"
   ARGOCD_VERSION: "v2.12.6"
   DEPLOY_KUBERNETES_ENABLED: "false"
+  COMPOSER_CACHE_DIR: "$CI_PROJECT_DIR/.cache/composer"
+  NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.cache/npm"
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+
+cache:
+  key: "$CI_COMMIT_REF_SLUG"
+  paths:
+    - .cache/composer/
+    - .cache/npm/
+    - app/vendor/
+    - app/node_modules/
 
 .docker:
   image: docker:27
@@ -23,6 +44,52 @@ variables:
   before_script:
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
 
+validate:env:
+  image: alpine:3.20
+  stage: validate
+  before_script:
+    - apk add --no-cache git
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - test -f .env.example
+    - test -f app/.env.example
+    - |
+      for key in APP_KEY DB_PASSWORD MYSQL_ROOT_PASSWORD APP_URL DB_HOST DB_DATABASE DB_USERNAME; do
+        if ! grep -q "^${key}=" .env.example app/.env.example; then
+          echo "Missing ${key} in env examples"
+          exit 1
+        fi
+      done
+    - |
+      RUNTIME_SECRET_FILES="$(git ls-files \
+        | grep -E '(^|/)\.env($|\.)|kubeconfig.*\.ya?ml$|k8s/secret\.ya?ml$' \
+        | grep -vE '(^|/)\.env\.example$' || true)"
+      if [ -n "$RUNTIME_SECRET_FILES" ]; then
+        echo "Tracked runtime secret or kubeconfig file detected."
+        printf '%s\n' "$RUNTIME_SECRET_FILES"
+        exit 1
+      fi
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+validate:composer:
+  image: composer:2.7
+  stage: validate
+  script:
+    - cd app
+    - composer validate --strict
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+validate:dockerfile:
+  image: hadolint/hadolint:2.12.0-alpine
+  stage: validate
+  script:
+    - hadolint Dockerfile
+  allow_failure: true
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
 lint:yaml:
   image: alpine:3.20
   stage: lint
@@ -32,6 +99,22 @@ lint:yaml:
     - |
       yamllint -d "{extends: relaxed, rules: {line-length: disable}}" \
         .gitlab-ci.yml docker-compose.yml argo/*.yaml k8s/*.yaml
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+lint:php:
+  image: php:8.0-cli-alpine
+  stage: lint
+  script:
+    - find app -path '*/vendor' -prune -o -path '*/node_modules' -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+lint:shell:
+  image: koalaman/shellcheck-alpine:v0.10.0
+  stage: lint
+  script:
+    - shellcheck docker/entrypoint.sh
   rules:
     - if: $CI_COMMIT_BRANCH
 
@@ -53,7 +136,179 @@ lint:kubernetes:
   before_script:
     - apk add --no-cache kubectl
   script:
-    - kubectl kustomize k8s >/tmp/k8s.rendered.yaml
+    - mkdir -p build
+    - kubectl kustomize k8s > build/k8s.rendered.yaml
+  artifacts:
+    paths:
+      - build/k8s.rendered.yaml
+    expire_in: 1 day
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+lint:kubeconform:
+  image: alpine:3.20
+  stage: lint
+  before_script:
+    - apk add --no-cache curl kubectl tar
+    - curl -sSL -o /tmp/kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+    - tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
+  script:
+    - kubectl kustomize k8s > /tmp/k8s.rendered.yaml
+    - kubeconform -strict -summary -kubernetes-version 1.30.0 /tmp/k8s.rendered.yaml
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+test:unit:
+  image: php:8.0-cli-alpine
+  stage: test
+  variables:
+    APP_ENV: testing
+    APP_KEY: "base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI="
+    DB_CONNECTION: sqlite
+    DB_DATABASE: ":memory:"
+  before_script:
+    - apk add --no-cache git unzip curl libpng-dev oniguruma-dev libxml2-dev
+    - docker-php-ext-install bcmath gd mbstring pcntl pdo_mysql
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+    - cd app
+    - composer install --prefer-dist --no-interaction --no-progress
+  script:
+    - vendor/bin/phpunit --colors=never
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+test:migrations:mysql:
+  image: php:8.0-cli-alpine
+  stage: test
+  services:
+    - name: mysql:8.0
+      alias: mysql
+      command: ["--default-authentication-plugin=mysql_native_password"]
+  variables:
+    MYSQL_DATABASE: "kaiangro_sami"
+    MYSQL_USER: "laravel"
+    MYSQL_PASSWORD: "laravel_ci_password"
+    MYSQL_ROOT_PASSWORD: "laravel_ci_root_password"
+    APP_ENV: testing
+    APP_KEY: "base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI="
+    DB_CONNECTION: mysql
+    DB_HOST: mysql
+    DB_PORT: "3306"
+    DB_DATABASE: "kaiangro_sami"
+    DB_USERNAME: "laravel"
+    DB_PASSWORD: "laravel_ci_password"
+  before_script:
+    - apk add --no-cache git unzip curl mysql-client libpng-dev oniguruma-dev libxml2-dev
+    - docker-php-ext-install bcmath gd mbstring pcntl pdo_mysql
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+    - cd app
+    - composer install --prefer-dist --no-interaction --no-progress
+  script:
+    - |
+      for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        if mysql -h "$DB_HOST" -u"$DB_USERNAME" -p"$DB_PASSWORD" -e "SELECT 1"; then
+          break
+        fi
+        sleep 3
+      done
+    - mysql -h "$DB_HOST" -u"$DB_USERNAME" -p"$DB_PASSWORD" -e "SELECT 1"
+    - php artisan migrate --force --no-interaction
+    - php artisan migrate:status --no-interaction
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+test:seeded-db:mysql:
+  image: php:8.0-cli-alpine
+  stage: test
+  services:
+    - name: mysql:8.0
+      alias: mysql
+      command: ["--default-authentication-plugin=mysql_native_password"]
+  variables:
+    MYSQL_DATABASE: "kaiangro_sami"
+    MYSQL_USER: "laravel"
+    MYSQL_PASSWORD: "laravel_ci_password"
+    MYSQL_ROOT_PASSWORD: "laravel_ci_root_password"
+    APP_ENV: testing
+    APP_KEY: "base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI="
+    DB_CONNECTION: mysql
+    DB_HOST: mysql
+    DB_PORT: "3306"
+    DB_DATABASE: "kaiangro_sami"
+    DB_USERNAME: "laravel"
+    DB_PASSWORD: "laravel_ci_password"
+  before_script:
+    - apk add --no-cache git unzip curl mysql-client libpng-dev oniguruma-dev libxml2-dev
+    - docker-php-ext-install bcmath gd mbstring pcntl pdo_mysql
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+    - cd app
+    - composer install --prefer-dist --no-interaction --no-progress
+  script:
+    - |
+      for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        if mysql -h "$DB_HOST" -u"$DB_USERNAME" -p"$DB_PASSWORD" -e "SELECT 1"; then
+          break
+        fi
+        sleep 3
+      done
+    - mysql -h "$DB_HOST" -uroot -p"$MYSQL_ROOT_PASSWORD" "$DB_DATABASE" < ../kaiangro_sami.sql
+    - php artisan migrate --force --no-interaction
+    - php artisan migrate:status --no-interaction
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+test:frontend:
+  image: node:16-bullseye
+  stage: test
+  script:
+    - cd app
+    - npm install --legacy-peer-deps
+    - npm run production
+  artifacts:
+    paths:
+      - app/public/css/
+      - app/public/js/
+      - app/public/mix-manifest.json
+    expire_in: 1 day
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+security:secrets:
+  image: alpine:3.20
+  stage: security
+  before_script:
+    - apk add --no-cache git grep
+  script:
+    - |
+      git config --global --add safe.directory "$CI_PROJECT_DIR"
+      SECRET_PATTERN='^[[:space:]]*(export[[:space:]]+)?(APP_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD|MAIL_PASSWORD|AWS_SECRET_ACCESS_KEY|PUSHER_APP_SECRET|KUBECONFIG|PRIVATE_KEY)[[:space:]]*[:=][[:space:]]*['"'"'"]?[A-Za-z0-9_./+=:@!-]{12,}'
+      FILES="$(git ls-files '*.yml' '*.yaml' '*.sh' '*.php' '*.json' '*.env.example' ':!app/public/**' ':!app/import/public/**' ':!app/vendor/**' ':!app/node_modules/**')"
+      if [ -n "$FILES" ] && grep -nE "$SECRET_PATTERN" $FILES | grep -Ev 'replace-with|local-ci|laravel_ci_password|laravel_ci_root_password|base64:local-ci|base64:MTIzNDU2'; then
+        echo "Potential committed secret found. Review the lines above."
+        exit 1
+      fi
+      echo "No obvious committed secrets found."
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+security:composer:
+  image: composer:2.7
+  stage: security
+  allow_failure: true
+  script:
+    - cd app
+    - composer audit --no-interaction
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+security:npm:
+  image: node:16-bullseye
+  stage: security
+  allow_failure: true
+  script:
+    - cd app
+    - npm install --legacy-peer-deps
+    - npm audit --audit-level=high
   rules:
     - if: $CI_COMMIT_BRANCH
 
@@ -68,9 +323,31 @@ build:image:
   rules:
     - if: $CI_COMMIT_BRANCH
 
+security:image:
+  image:
+    name: aquasec/trivy:0.56.2
+    entrypoint: [""]
+  stage: security
+  needs:
+    - build:image
+  variables:
+    TRIVY_NO_PROGRESS: "true"
+    TRIVY_CACHE_DIR: "$CI_PROJECT_DIR/.cache/trivy"
+  before_script:
+    - trivy registry login --username "$CI_REGISTRY_USER" --password "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+  script:
+    - trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_TAG"
+  cache:
+    key: "trivy-$CI_COMMIT_REF_SLUG"
+    paths:
+      - .cache/trivy/
+  allow_failure: true
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
 test:image:
   extends: .docker
-  stage: test
+  stage: image-test
   needs:
     - build:image
   script:
@@ -88,7 +365,7 @@ test:image:
         -e APP_KEY="$TEST_APP_KEY" \
         -e DB_CONNECTION=sqlite \
         -e DB_DATABASE=:memory: \
-        "$IMAGE_TAG" sh -lc "composer install --dev --prefer-dist --no-interaction --no-progress && vendor/bin/phpunit"
+        "$IMAGE_TAG" sh -lc "composer install --prefer-dist --no-interaction --no-progress && vendor/bin/phpunit"
     - |
       container="sami-smoke-$CI_PIPELINE_ID-$CI_JOB_ID"
       docker run -d --name "$container" \
@@ -99,13 +376,30 @@ test:image:
         "$IMAGE_TAG"
       trap 'docker rm -f "$container"' EXIT
       for attempt in 1 2 3 4 5; do
-        if docker exec "$container" curl -fsS http://127.0.0.1/health; then
+        if docker exec "$container" curl -fsS http://127.0.0.1:8080/health; then
           exit 0
         fi
         sleep 3
       done
       docker logs "$container"
       exit 1
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+package:image-metadata:
+  image: alpine:3.20
+  stage: package
+  script:
+    - mkdir -p build
+    - echo "IMAGE_TAG=$IMAGE_TAG" > build/image-metadata.env
+    - echo "IMAGE_LATEST=$IMAGE_LATEST" >> build/image-metadata.env
+    - echo "IMAGE_COMMIT=$CI_COMMIT_SHA" >> build/image-metadata.env
+  artifacts:
+    reports:
+      dotenv: build/image-metadata.env
+    paths:
+      - build/image-metadata.env
+    expire_in: 7 days
   rules:
     - if: $CI_COMMIT_BRANCH
 
@@ -116,6 +410,7 @@ deploy:kubernetes:
   needs:
     - build:image
     - test:image
+    - package:image-metadata
   script:
     - command -v kubectl
     - |
@@ -166,7 +461,13 @@ deploy:kubernetes:
       cp -R k8s /tmp/sami-k8s
       cd /tmp/sami-k8s
       kustomize edit set image "sami-website=$IMAGE_TAG"
+      kubectl -n sami-website delete job sami-laravel-migrate --ignore-not-found
       kubectl apply -k .
+    - |
+      if ! kubectl -n sami-website wait --for=condition=complete job/sami-laravel-migrate --timeout=300s; then
+        kubectl -n sami-website logs job/sami-laravel-migrate --tail=200 || true
+        exit 1
+      fi
     - |
       if ! kubectl -n sami-website rollout status deployment/sami-laravel-app --timeout=600s; then
         kubectl -n sami-website rollout undo deployment/sami-laravel-app
@@ -176,7 +477,7 @@ deploy:kubernetes:
   environment:
     name: minikube
   rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DEPLOY_KUBERNETES_ENABLED == "true" && ($KUBECONFIG || $KUBECONFIG_B64 || $KUBE_CONTEXT)'
       when: manual
     - when: never
 
@@ -186,6 +487,7 @@ deploy:argocd:
   needs:
     - build:image
     - test:image
+    - package:image-metadata
   before_script:
     - apk add --no-cache curl
     - curl -sSL -o /usr/local/bin/argocd "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
@@ -204,3 +506,39 @@ deploy:argocd:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $ARGOCD_SERVER && $ARGOCD_USERNAME && $ARGOCD_PASSWORD'
       when: manual
     - when: never
+
+notify:success:
+  image: alpine:3.20
+  stage: notify
+  before_script:
+    - apk add --no-cache curl
+  script:
+    - |
+      if [ -n "${CI_NOTIFY_WEBHOOK_URL:-}" ]; then
+        curl -fsS -X POST -H 'Content-Type: application/json' \
+          -d "{\"status\":\"success\",\"project\":\"$CI_PROJECT_PATH\",\"pipeline\":\"$CI_PIPELINE_URL\",\"commit\":\"$CI_COMMIT_SHORT_SHA\"}" \
+          "$CI_NOTIFY_WEBHOOK_URL"
+      else
+        echo "CI_NOTIFY_WEBHOOK_URL is not set. Skipping success notification."
+      fi
+  when: on_success
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+notify:failure:
+  image: alpine:3.20
+  stage: notify
+  before_script:
+    - apk add --no-cache curl
+  script:
+    - |
+      if [ -n "${CI_NOTIFY_WEBHOOK_URL:-}" ]; then
+        curl -fsS -X POST -H 'Content-Type: application/json' \
+          -d "{\"status\":\"failure\",\"project\":\"$CI_PROJECT_PATH\",\"pipeline\":\"$CI_PIPELINE_URL\",\"commit\":\"$CI_COMMIT_SHORT_SHA\"}" \
+          "$CI_NOTIFY_WEBHOOK_URL"
+      else
+        echo "CI_NOTIFY_WEBHOOK_URL is not set. Skipping failure notification."
+      fi
+  when: on_failure
+  rules:
+    - if: $CI_COMMIT_BRANCH

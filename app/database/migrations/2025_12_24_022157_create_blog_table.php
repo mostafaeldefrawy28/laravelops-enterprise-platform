@@ -14,7 +14,7 @@ class CreateBlogTable extends Migration
     public function up()
     {
           Schema::create('blog', function (Blueprint $table) {
-        $table->bigIncrements('id');
+        $table->integer('id', true);
         $table->string('title')->nullable();
         $table->text('content')->nullable();
         $table->timestamps();

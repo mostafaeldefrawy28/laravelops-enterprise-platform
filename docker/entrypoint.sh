@@ -8,7 +8,9 @@ if [ ! -f .env ] && [ -f .env.example ]; then
 fi
 
 mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
-chown -R www-data:www-data storage bootstrap/cache
+if [ "$(id -u)" = "0" ]; then
+    chown -R www-data:www-data storage bootstrap/cache
+fi
 chmod -R ug+rw storage bootstrap/cache
 
 if [ -n "${APP_KEY:-}" ]; then
