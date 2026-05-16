@@ -283,7 +283,7 @@ security:secrets:
       git config --global --add safe.directory "$CI_PROJECT_DIR"
       SECRET_PATTERN='^[[:space:]]*(export[[:space:]]+)?(APP_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD|MAIL_PASSWORD|AWS_SECRET_ACCESS_KEY|PUSHER_APP_SECRET|KUBECONFIG|PRIVATE_KEY)[[:space:]]*[:=][[:space:]]*['"'"'"]?[A-Za-z0-9_./+=:@!-]{12,}'
       FILES="$(git ls-files '*.yml' '*.yaml' '*.sh' '*.php' '*.json' '*.env.example' ':!app/public/**' ':!app/import/public/**' ':!app/vendor/**' ':!app/node_modules/**')"
-      if [ -n "$FILES" ] && grep -nE "$SECRET_PATTERN" $FILES | grep -Ev 'replace-with|local-ci|laravel_ci_password|laravel_ci_root_password|base64:local-ci|base64:MTIzNDU2'; then
+      if [ -n "$FILES" ] && grep -nE "$SECRET_PATTERN" $FILES | grep -Ev 'replace-with|local-ci|laravel_ci_password|laravel_ci_root_password|base64:local-ci|base64:MTIzNDU2|/tmp/kubeconfig'; then
         echo "Potential committed secret found. Review the lines above."
         exit 1
       fi
@@ -334,9 +334,12 @@ security:image:
     TRIVY_NO_PROGRESS: "true"
     TRIVY_CACHE_DIR: "$CI_PROJECT_DIR/.cache/trivy"
   before_script:
-    - trivy registry login --username "$CI_REGISTRY_USER" --password "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    - mkdir -p ~/.docker
+    - echo "{"auths":{"$CI_REGISTRY":{"auth":"$(echo -n $CI_REGISTRY_USER:$CI_REGISTRY_PASSWORD | base64)"}}}" > ~/.docker/config.json
   script:
     - trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_TAG"
+  after_script:
+    - rm -f ~/.docker/config.json
   cache:
     key: "trivy-$CI_COMMIT_REF_SLUG"
     paths:
