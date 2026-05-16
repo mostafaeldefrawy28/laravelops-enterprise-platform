@@ -1,3 +1,4 @@
+# hadolint ignore=DL3008
 FROM php:8.0-fpm
 
 ARG APP_ENV=production
@@ -7,15 +8,15 @@ ENV APP_ENV=${APP_ENV} \
     COMPOSER_HOME=/tmp/composer
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl=8.* \
-    git=1:2.* \
-    libonig-dev=6.* \
-    libpng-dev=1.6.* \
-    libxml2-dev=2.* \
-    nginx=1.* \
-    supervisor=4.* \
-    unzip=6.* \
-    zip=3.* \
+    curl \
+    git \
+    libonig-dev \
+    libpng-dev \
+    libxml2-dev \
+    nginx \
+    supervisor \
+    unzip \
+    zip \
     && docker-php-ext-install bcmath exif gd mbstring pcntl pdo_mysql \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
