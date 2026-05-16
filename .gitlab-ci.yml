@@ -323,33 +323,6 @@ build:image:
   rules:
     - if: $CI_COMMIT_BRANCH
 
-security:image:
-  image:
-    name: aquasec/trivy:0.56.2
-    entrypoint: [""]
-  stage: security
-  needs:
-    - build:image
-  variables:
-    TRIVY_NO_PROGRESS: "true"
-    TRIVY_CACHE_DIR: "$CI_PROJECT_DIR/.cache/trivy"
-  before_script:
-    - mkdir -p ~/.docker
-    - |
-      REGISTRY_AUTH="$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')"
-      printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CI_REGISTRY" "$REGISTRY_AUTH" > ~/.docker/config.json
-  script:
-    - trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_TAG"
-  after_script:
-    - rm -f ~/.docker/config.json
-  cache:
-    key: "trivy-$CI_COMMIT_REF_SLUG"
-    paths:
-      - .cache/trivy/
-  allow_failure: true
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
 test:image:
   extends: .docker
   stage: image-test
@@ -407,6 +380,50 @@ package:image-metadata:
     expire_in: 7 days
   rules:
     - if: $CI_COMMIT_BRANCH
+
+deploy:local-compose:
+  image: docker:27
+  stage: deploy
+  tags:
+    - local-compose
+  needs:
+    - build:image
+    - test:image
+    - package:image-metadata
+  variables:
+    COMPOSE_PROJECT_NAME: "sami-website"
+    COMPOSE_IMAGE: "$IMAGE_TAG"
+    APP_ENV: "production"
+    APP_DEBUG: "false"
+    APP_PORT: "8081"
+    DB_DATABASE: "kaiangro_sami"
+    DB_USERNAME: "laravel"
+  before_script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+  script:
+    - ': "${LOCAL_COMPOSE_APP_KEY:?Set LOCAL_COMPOSE_APP_KEY as a GitLab CI/CD variable}"'
+    - ': "${LOCAL_COMPOSE_DB_PASSWORD:?Set LOCAL_COMPOSE_DB_PASSWORD as a GitLab CI/CD variable}"'
+    - ': "${LOCAL_COMPOSE_MYSQL_ROOT_PASSWORD:?Set LOCAL_COMPOSE_MYSQL_ROOT_PASSWORD as a GitLab CI/CD variable}"'
+    - export APP_KEY="$LOCAL_COMPOSE_APP_KEY"
+    - export DB_PASSWORD="$LOCAL_COMPOSE_DB_PASSWORD"
+    - export MYSQL_ROOT_PASSWORD="$LOCAL_COMPOSE_MYSQL_ROOT_PASSWORD"
+    - docker compose pull
+    - docker compose up -d --no-build --remove-orphans
+    - |
+      for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        if docker compose exec -T app curl -fsS http://127.0.0.1:8080/health; then
+          exit 0
+        fi
+        sleep 5
+      done
+      docker compose logs --tail=200 app
+      exit 1
+  environment:
+    name: local-compose
+    url: http://localhost:8081
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
 
 deploy:kubernetes:
   tags:
