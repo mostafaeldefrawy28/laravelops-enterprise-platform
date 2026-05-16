@@ -1,4 +1,3 @@
-# hadolint ignore=DL3008
 FROM php:8.0-fpm
 
 ARG APP_ENV=production
@@ -7,6 +6,7 @@ ENV APP_ENV=${APP_ENV} \
     COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/tmp/composer
 
+# hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     git \

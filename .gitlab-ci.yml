@@ -335,7 +335,9 @@ security:image:
     TRIVY_CACHE_DIR: "$CI_PROJECT_DIR/.cache/trivy"
   before_script:
     - mkdir -p ~/.docker
-    - echo "{"auths":{"$CI_REGISTRY":{"auth":"$(echo -n $CI_REGISTRY_USER:$CI_REGISTRY_PASSWORD | base64)"}}}" > ~/.docker/config.json
+    - |
+      REGISTRY_AUTH="$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')"
+      printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CI_REGISTRY" "$REGISTRY_AUTH" > ~/.docker/config.json
   script:
     - trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_TAG"
   after_script:
