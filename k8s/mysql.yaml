@@ -33,11 +33,6 @@ spec:
         - name: mysql
           image: mysql:8.0
           imagePullPolicy: IfNotPresent
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
           args:
             - --default-authentication-plugin=mysql_native_password
             - --character-set-server=utf8mb4

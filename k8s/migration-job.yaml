@@ -27,7 +27,7 @@ spec:
       containers:
         - name: migrate
           image: sami-website:latest
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           command:
             - sh
             - -lc
