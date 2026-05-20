@@ -82,7 +82,9 @@ validate:composer:
     - if: $CI_COMMIT_BRANCH
 
 validate:dockerfile:
-  image: hadolint/hadolint:2.12.0-alpine
+  image:
+    name: hadolint/hadolint:2.12.0-alpine
+    entrypoint: [""]
   stage: validate
   script:
     - hadolint Dockerfile
@@ -112,7 +114,9 @@ lint:php:
     - if: $CI_COMMIT_BRANCH
 
 lint:shell:
-  image: koalaman/shellcheck-alpine:v0.10.0
+  image:
+    name: koalaman/shellcheck-alpine:v0.10.0
+    entrypoint: [""]
   stage: lint
   script:
     - shellcheck docker/entrypoint.sh
@@ -352,7 +356,9 @@ security:npm:
     - if: $CI_COMMIT_BRANCH
 
 security:container-image:
-  image: aquasec/trivy:0.56.2
+  image:
+    name: aquasec/trivy:0.56.2
+    entrypoint: [""]
   stage: security
   needs:
     - build:image
