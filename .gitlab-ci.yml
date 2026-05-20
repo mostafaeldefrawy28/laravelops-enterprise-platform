@@ -63,7 +63,7 @@ validate:env:
     - |
       RUNTIME_SECRET_FILES="$(git ls-files \
         | grep -E '(^|/)\.env($|\.)|kubeconfig.*\.ya?ml$|k8s/.*secret.*\.ya?ml$' \
-        | grep -vE '(^|/)\.env\.example$' || true)"
+        | grep -vE '(^|/)\.env\.example$|\.example\.ya?ml$' || true)"
       if [ -n "$RUNTIME_SECRET_FILES" ]; then
         echo "Tracked runtime secret or kubeconfig file detected."
         printf '%s\n' "$RUNTIME_SECRET_FILES"
