@@ -1,0 +1,5 @@
+bucket       = "replace-with-unique-terraform-state-bucket"
+key          = "laravelops-enterprise-platform/dev/terraform.tfstate"
+region       = "me-central-1"
+encrypt      = true
+use_lockfile = true

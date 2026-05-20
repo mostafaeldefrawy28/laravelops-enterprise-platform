@@ -1,0 +1,42 @@
+# Install with:
+# helm upgrade --install mysql-exporter prometheus-community/prometheus-mysql-exporter \
+#   --namespace observability -f observability/mysql-exporter-values.yaml
+fullnameOverride: mysql-exporter
+
+mysql:
+  host: sami-mysql.sami-website.svc.cluster.local
+  port: 3306
+  user: exporter
+  pass: ""
+  existingPasswordSecret:
+    name: mysql-exporter-secret
+    key: password
+
+serviceMonitor:
+  enabled: true
+  namespace: observability
+  additionalLabels:
+    release: kube-prometheus-stack
+  interval: 30s
+  scrapeTimeout: 10s
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65534
+  runAsGroup: 65534
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi

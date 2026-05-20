@@ -1,0 +1,35 @@
+aws_region   = "us-east-1"
+environment  = "dev"
+project_name = "laravelops-enterprise-platform"
+
+use_localstack      = true
+localstack_endpoint = "https://localhost.localstack.cloud:4566"
+
+tags = {
+  Owner = "local"
+}
+
+vpc_cidr = "10.42.0.0/16"
+az_count = 2
+enable_vpc = false
+
+enable_nat_gateway = false
+
+enable_ecr                = true
+ecr_repository_name      = "laravelops-enterprise-platform-dev-app"
+ecr_image_tag_mutability = "MUTABLE"
+ecr_lifecycle_keep_count = 5
+
+# LocalStack with LOCALSTACK_AUTH_TOKEN can smoke-test ECR and S3 locally.
+# Use real AWS, kind, minikube, or k3d for Kubernetes/EKS behavior.
+enable_eks                           = false
+install_aws_load_balancer_controller = false
+enable_app_pod_role                  = false
+
+# The local Docker Compose stack already runs MySQL. Keep RDS off for LocalStack
+# unless your LocalStack edition supports the RDS APIs you need.
+enable_rds = false
+
+assets_bucket_name          = "laravelops-enterprise-platform-dev-assets"
+assets_bucket_force_destroy = true
+assets_bucket_enable_management_controls = false

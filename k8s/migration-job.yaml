@@ -11,6 +11,7 @@ spec:
     metadata:
       labels:
         app: sami-laravel-migrate
+        environment: production
     spec:
       restartPolicy: Never
       serviceAccountName: sami-laravel-app

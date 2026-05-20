@@ -1,0 +1,65 @@
+aws_region  = "me-central-1"
+environment = "dev"
+project_name = "laravelops-enterprise-platform"
+
+tags = {
+  Owner = "devops"
+}
+
+use_localstack      = false
+localstack_endpoint = "http://localhost:4566"
+
+vpc_cidr = "10.42.0.0/16"
+az_count = 2
+enable_vpc = true
+
+# Leave empty to auto-derive subnet CIDRs from vpc_cidr.
+public_subnet_cidrs  = []
+private_subnet_cidrs = []
+
+# NAT Gateway is required for private EKS nodes to reach public AWS APIs and registries
+# unless you add the needed VPC endpoints. Disable only when you understand that tradeoff.
+enable_nat_gateway = true
+
+enable_ecr                = true
+ecr_repository_name       = "laravelops-enterprise-platform-dev-app"
+ecr_image_tag_mutability  = "MUTABLE"
+ecr_lifecycle_keep_count  = 20
+
+enable_eks                  = true
+eks_cluster_version         = "1.34"
+eks_endpoint_public_access  = true
+eks_endpoint_private_access = true
+eks_public_access_cidrs     = ["0.0.0.0/0"]
+
+eks_node_instance_types = ["t3.small"]
+eks_node_capacity_type  = "ON_DEMAND"
+eks_node_desired_size   = 2
+eks_node_min_size       = 1
+eks_node_max_size       = 3
+eks_node_disk_size      = 30
+eks_node_ami_type       = "AL2023_x86_64_STANDARD"
+
+install_aws_load_balancer_controller = true
+aws_load_balancer_controller_policy_version = "v2.14.1"
+enable_app_pod_role = true
+
+kubernetes_namespace            = "sami-website"
+kubernetes_service_account_name = "sami-laravel-app"
+
+enable_rds                 = true
+db_name                    = "kaiangro_sami"
+db_username                = "laravel"
+db_engine_version          = "8.0"
+db_instance_class          = "db.t4g.micro"
+db_allocated_storage       = 20
+db_max_allocated_storage   = 50
+db_backup_retention_period = 7
+db_deletion_protection     = false
+db_skip_final_snapshot     = true
+db_multi_az                = false
+
+# Leave empty to generate a globally unique name from project, environment, account, and region.
+assets_bucket_name          = ""
+assets_bucket_force_destroy = true
+assets_bucket_enable_management_controls = true

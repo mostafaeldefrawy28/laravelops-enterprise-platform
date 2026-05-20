@@ -1,0 +1,142 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: sami-website-alerts
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: sami-website.availability
+      rules:
+        - alert: SamiWebsiteHealthCheckFailed
+          expr: probe_success{job="sami-website-health"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: sami-website
+          annotations:
+            summary: "Sami Website health check is failing"
+            description: "Blackbox probe for {{ $labels.instance }} has failed for more than 2 minutes."
+        - alert: SamiWebsiteTLSCertificateExpiringSoon
+          expr: probe_ssl_earliest_cert_expiry{job="sami-website-health"} - time() < 1209600
+          for: 30m
+          labels:
+            severity: warning
+            service: sami-website
+          annotations:
+            summary: "TLS certificate expires within 14 days"
+            description: "Certificate for {{ $labels.instance }} expires soon. Check cert-manager and the ingress certificate."
+    - name: sami-website.ingress
+      rules:
+        - alert: SamiWebsiteHigh5xxRate
+          expr: |
+            (
+              sum(rate(nginx_ingress_controller_requests{exported_namespace="sami-website", status=~"5.."}[5m]))
+              /
+              clamp_min(sum(rate(nginx_ingress_controller_requests{exported_namespace="sami-website"}[5m])), 1)
+            ) > 0.05
+          for: 10m
+          labels:
+            severity: critical
+            service: sami-website
+          annotations:
+            summary: "Sami Website has a high HTTP 5xx rate"
+            description: "More than 5% of ingress requests are returning 5xx for 10 minutes."
+        - alert: SamiWebsiteHighLatency
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (le) (
+                rate(nginx_ingress_controller_request_duration_seconds_bucket{exported_namespace="sami-website"}[5m])
+              )
+            ) > 1
+          for: 10m
+          labels:
+            severity: warning
+            service: sami-website
+          annotations:
+            summary: "Sami Website p95 latency is high"
+            description: "Ingress p95 request duration is above 1 second for 10 minutes."
+    - name: sami-website.workloads
+      rules:
+        - alert: SamiWebsitePodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="sami-website"}[15m]) > 0
+          for: 5m
+          labels:
+            severity: warning
+            service: sami-website
+          annotations:
+            summary: "A Sami Website pod restarted"
+            description: "Pod {{ $labels.pod }} container {{ $labels.container }} restarted recently."
+        - alert: SamiWebsiteCPUHigh
+          expr: |
+            (
+              sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="sami-website", container!="", pod!=""}[5m]))
+              /
+              clamp_min(sum by (pod) (kube_pod_container_resource_limits{namespace="sami-website", resource="cpu", unit="core"}), 0.001)
+            ) > 0.8
+          for: 15m
+          labels:
+            severity: warning
+            service: sami-website
+          annotations:
+            summary: "Pod CPU usage is high"
+            description: "Pod {{ $labels.pod }} is using more than 80% of its CPU limit."
+        - alert: SamiWebsiteMemoryHigh
+          expr: |
+            (
+              sum by (pod) (container_memory_working_set_bytes{namespace="sami-website", container!="", pod!=""})
+              /
+              clamp_min(sum by (pod) (kube_pod_container_resource_limits{namespace="sami-website", resource="memory", unit="byte"}), 1)
+            ) > 0.85
+          for: 15m
+          labels:
+            severity: warning
+            service: sami-website
+          annotations:
+            summary: "Pod memory usage is high"
+            description: "Pod {{ $labels.pod }} is using more than 85% of its memory limit."
+    - name: sami-website.mysql
+      rules:
+        - alert: SamiWebsiteMySQLDown
+          expr: mysql_up == 0 or absent(mysql_up)
+          for: 2m
+          labels:
+            severity: critical
+            service: mysql
+          annotations:
+            summary: "MySQL exporter reports MySQL is down"
+            description: "MySQL exporter cannot connect to the database, or the mysql_up metric is missing."
+    - name: sami-website.storage
+      rules:
+        - alert: KubernetesNodeDiskPressure
+          expr: kube_node_status_condition{condition="DiskPressure", status="true"} == 1
+          for: 5m
+          labels:
+            severity: critical
+            service: kubernetes
+          annotations:
+            summary: "Kubernetes node has disk pressure"
+            description: "Node {{ $labels.node }} is reporting DiskPressure."
+        - alert: SamiWebsitePVCLowFreeSpace
+          expr: |
+            kubelet_volume_stats_available_bytes{namespace="sami-website"}
+            /
+            clamp_min(kubelet_volume_stats_capacity_bytes{namespace="sami-website"}, 1)
+            < 0.15
+          for: 15m
+          labels:
+            severity: warning
+            service: storage
+          annotations:
+            summary: "Persistent volume free space is below 15%"
+            description: "PVC {{ $labels.persistentvolumeclaim }} has low free space."
+        - alert: SamiWebsitePVCPendingOrLost
+          expr: kube_persistentvolumeclaim_status_phase{namespace="sami-website", phase=~"Pending|Lost"} == 1
+          for: 5m
+          labels:
+            severity: critical
+            service: storage
+          annotations:
+            summary: "Persistent volume claim is not bound"
+            description: "PVC {{ $labels.persistentvolumeclaim }} is {{ $labels.phase }}."

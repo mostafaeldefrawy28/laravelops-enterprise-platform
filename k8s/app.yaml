@@ -2,6 +2,9 @@ apiVersion: v1
 kind: Service
 metadata:
   name: sami-laravel-app
+  labels:
+    app: sami-laravel-app
+    environment: production
 spec:
   selector:
     app: sami-laravel-app
@@ -25,6 +28,7 @@ spec:
     metadata:
       labels:
         app: sami-laravel-app
+        environment: production
     spec:
       serviceAccountName: sami-laravel-app
       automountServiceAccountToken: false

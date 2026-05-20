@@ -1,0 +1,57 @@
+stages:
+  - validate
+  - plan
+
+variables:
+  TF_ROOT: "terraform"
+  TF_IN_AUTOMATION: "true"
+  AWS_REGION: "me-central-1"
+
+.terraform:
+  image:
+    name: hashicorp/terraform:1.10
+    entrypoint: [""]
+  before_script:
+    - cd "$TF_ROOT"
+    - terraform version
+
+terraform:fmt:
+  extends: .terraform
+  stage: validate
+  script:
+    - terraform fmt -check -recursive
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+terraform:validate:
+  extends: .terraform
+  stage: validate
+  script:
+    - terraform init -backend=false
+    - terraform validate
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+terraform:plan:
+  extends: .terraform
+  stage: plan
+  script:
+    - ': "${TF_BACKEND_BUCKET:?Set TF_BACKEND_BUCKET as a CI/CD variable}"'
+    - |
+      cat > backend.hcl <<EOF
+      bucket       = "${TF_BACKEND_BUCKET}"
+      key          = "${TF_BACKEND_KEY:-laravelops-enterprise-platform/dev/terraform.tfstate}"
+      region       = "${AWS_REGION}"
+      encrypt      = true
+      use_lockfile = true
+      EOF
+    - terraform init -backend-config=backend.hcl
+    - terraform plan -input=false -out=tfplan
+  artifacts:
+    when: always
+    paths:
+      - terraform/tfplan
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH

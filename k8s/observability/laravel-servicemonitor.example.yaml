@@ -1,0 +1,21 @@
+# This file is intentionally not included in k8s/observability/kustomization.yaml.
+# Enable it only after the Laravel app exposes a Prometheus-compatible /metrics endpoint.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: sami-laravel-app
+  namespace: observability
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - sami-website
+  selector:
+    matchLabels:
+      app: sami-laravel-app
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

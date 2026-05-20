@@ -1,0 +1,30 @@
+terraform {
+  required_version = ">= 1.10.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 5.80, < 6.0"
+    }
+
+    helm = {
+      source  = "hashicorp/helm"
+      version = ">= 2.17, < 3.0"
+    }
+
+    http = {
+      source  = "hashicorp/http"
+      version = ">= 3.5, < 4.0"
+    }
+
+    kubernetes = {
+      source  = "hashicorp/kubernetes"
+      version = ">= 2.35, < 3.0"
+    }
+
+    tls = {
+      source  = "hashicorp/tls"
+      version = ">= 4.0, < 5.0"
+    }
+  }
+}

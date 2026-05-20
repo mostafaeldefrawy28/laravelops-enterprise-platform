@@ -62,7 +62,7 @@ validate:env:
       done
     - |
       RUNTIME_SECRET_FILES="$(git ls-files \
-        | grep -E '(^|/)\.env($|\.)|kubeconfig.*\.ya?ml$|k8s/secret\.ya?ml$' \
+        | grep -E '(^|/)\.env($|\.)|kubeconfig.*\.ya?ml$|k8s/.*secret.*\.ya?ml$' \
         | grep -vE '(^|/)\.env\.example$' || true)"
       if [ -n "$RUNTIME_SECRET_FILES" ]; then
         echo "Tracked runtime secret or kubeconfig file detected."
@@ -98,7 +98,8 @@ lint:yaml:
   script:
     - |
       yamllint -d "{extends: relaxed, rules: {line-length: disable}}" \
-        .gitlab-ci.yml docker-compose.yml argo/*.yaml k8s/*.yaml
+        .gitlab-ci.yml docker-compose.yml argo/*.yaml k8s/*.yaml \
+        k8s/observability/*.yaml observability/*.yaml
   rules:
     - if: $CI_COMMIT_BRANCH
 
@@ -142,6 +143,42 @@ lint:kubernetes:
     paths:
       - build/k8s.rendered.yaml
     expire_in: 1 day
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+lint:observability-kustomize:
+  image: alpine:3.20
+  stage: lint
+  before_script:
+    - apk add --no-cache kubectl
+  script:
+    - mkdir -p build
+    - kubectl kustomize k8s/observability > build/observability.rendered.yaml
+  artifacts:
+    paths:
+      - build/observability.rendered.yaml
+    expire_in: 1 day
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+lint:helm-values:
+  image: alpine/helm:3.16.3
+  stage: lint
+  script:
+    - helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+    - helm repo add grafana https://grafana.github.io/helm-charts
+    - helm repo update
+    - mkdir -p /tmp/charts
+    - helm pull prometheus-community/kube-prometheus-stack --untar --untardir /tmp/charts
+    - helm pull prometheus-community/prometheus-blackbox-exporter --untar --untardir /tmp/charts
+    - helm pull prometheus-community/prometheus-mysql-exporter --untar --untardir /tmp/charts
+    - helm pull grafana/loki --untar --untardir /tmp/charts
+    - helm pull grafana/promtail --untar --untardir /tmp/charts
+    - helm lint /tmp/charts/kube-prometheus-stack -f observability/kube-prometheus-stack-values.yaml
+    - helm lint /tmp/charts/prometheus-blackbox-exporter -f observability/blackbox-exporter-values.yaml
+    - helm lint /tmp/charts/prometheus-mysql-exporter -f observability/mysql-exporter-values.yaml
+    - helm lint /tmp/charts/loki -f observability/loki-values.yaml
+    - helm lint /tmp/charts/promtail -f observability/promtail-values.yaml
   rules:
     - if: $CI_COMMIT_BRANCH
 
@@ -309,6 +346,20 @@ security:npm:
     - cd app
     - npm install --legacy-peer-deps
     - npm audit --audit-level=high || true
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+security:container-image:
+  image: aquasec/trivy:0.56.2
+  stage: security
+  needs:
+    - build:image
+  variables:
+    TRIVY_USERNAME: "$CI_REGISTRY_USER"
+    TRIVY_PASSWORD: "$CI_REGISTRY_PASSWORD"
+  script:
+    - trivy image --no-progress --severity HIGH,CRITICAL --exit-code 0 "$IMAGE_TAG"
+  allow_failure: true
   rules:
     - if: $CI_COMMIT_BRANCH
 

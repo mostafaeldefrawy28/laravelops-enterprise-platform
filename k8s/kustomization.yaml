@@ -6,6 +6,7 @@ resources:
   - serviceaccount.yaml
   - configmap.yaml
   - mysql.yaml
+  - mysql-backup.yaml
   - migration-job.yaml
   - app.yaml
   - ingress.yaml
