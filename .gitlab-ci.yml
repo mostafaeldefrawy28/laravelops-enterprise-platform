@@ -162,7 +162,9 @@ lint:observability-kustomize:
     - if: $CI_COMMIT_BRANCH
 
 lint:helm-values:
-  image: alpine/helm:3.16.3
+  image:
+    name: alpine/helm:3.16.3
+    entrypoint: [""]
   stage: lint
   script:
     - helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
