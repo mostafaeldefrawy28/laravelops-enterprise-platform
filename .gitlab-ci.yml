@@ -141,7 +141,7 @@ lint:yaml:
     - |
       ruby -e '
         require "psych"
-        files = Dir["**/*.{yml,yaml}", File::FNM_DOTMATCH].reject { |f| f.start_with?("app/vendor/", "app/node_modules/") }
+        files = Dir.glob("**/*.{yml,yaml}", File::FNM_DOTMATCH).reject { |f| f.start_with?("app/vendor/", "app/node_modules/") }
         files.each { |file| Psych.parse_stream(File.read(file), filename: file) }
         puts "Validated #{files.length} YAML files."
       '
