@@ -47,7 +47,7 @@ This provides a repeatable developer workflow while guarding against an accident
 
 The GitLab pipeline handles branch and merge request validation. It defines validation, lint, application tests, migration tests, frontend build, runtime image build, secret checks, Composer and NPM audits, Trivy scanning, and a final required gate.
 
-Negative policy tests check that weakening Trivy behavior or removing required security dependencies causes policy validation to fail. Publication and deployment jobs are absent. The configuration has not been executed in a real GitLab pipeline for the current changes, so only its repository implementation and local policy logic are claimed.
+Negative policy tests check that weakening Trivy behavior or removing required security dependencies causes policy validation to fail. Publication and deployment jobs are absent. GitLab pipeline `#2952606200` for commit `a66eda8c` was rejected during configuration validation before any job ran because a cache key referenced three files while GitLab permits two. The cache is now split into Composer and NPM entries, but the corrected configuration has not been rerun. Only repository implementation, local policy logic, and the recorded GitLab configuration rejection are claimed.
 
 ### Separate Kubernetes environments
 
@@ -128,7 +128,7 @@ This validates local application routing and database connectivity. It does not 
 ## What this project does not claim
 
 - No production deployment, AWS access, Terraform plan/apply, or Argo CD sync occurred.
-- No real GitLab pipeline has run for the current changes.
+- Pipeline `#2952606200` was rejected during GitLab configuration validation before jobs; the corrected cache configuration has not been rerun.
 - Known Composer, NPM, and Trivy findings are not fixed or suppressed.
 - The latest image has not passed a fresh PHPUnit run.
 - Credential revocation and rotation remain owner actions and are unconfirmed.

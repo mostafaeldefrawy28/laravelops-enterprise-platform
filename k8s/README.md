@@ -56,7 +56,7 @@ The overlay remains **NOT DEPLOYABLE** because:
 - No External Secrets or Secrets Store CSI integration provisions `sami-secret`.
 - Laravel still uses file sessions and therefore stays at one replica.
 - Uploads still use local ephemeral storage. The Composer lock does not include the required AWS S3 Flysystem adapter, so S3 is referenced but not enabled.
-- The image still has unresolved Trivy findings and has not passed a real GitLab pipeline.
+- The image still has unresolved Trivy findings. Pipeline `#2952606200` was rejected during GitLab configuration validation before jobs, and the corrected cache configuration has not been rerun.
 
 No MySQL StatefulSet or backup CronJob is included in the AWS overlay. RDS lifecycle and backups belong to the AWS infrastructure configuration.
 

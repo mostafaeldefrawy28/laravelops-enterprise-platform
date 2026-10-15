@@ -10,7 +10,7 @@ The local platform case study is complete. The following items block any product
 | P0 | Known Composer and NPM advisories remain | Fresh audits from locked dependencies complete; runtime-relevant HIGH/CRITICAL findings are remediated or formally risk accepted through an approved process |
 | P0 | Latest image has no current Trivy result | Scan the exact image digest; preserve the report; block release while HIGH/CRITICAL findings violate policy |
 | P0 | Legacy Laravel 6, PHP 8.0, Node 16, and Debian snapshot | Approved framework/runtime modernization plan, compatibility suite, supported base image, and materially reduced vulnerability report |
-| P0 | Current changes have not run in GitLab CI | Feature-branch or merge-request pipeline runs on an approved Docker-capable Runner; every required job and `gate:required` completes successfully |
+| P0 | Corrected CI configuration has not completed a GitLab pipeline | After pipeline `#2952606200` was rejected before jobs because one cache key exceeded GitLab's two-file limit, a feature-branch or merge-request pipeline runs on an approved Docker-capable Runner and every required job plus `gate:required` completes successfully |
 | P1 | Latest image has not run a fresh PHPUnit suite | Build the testing target from the same source and lockfile as the runtime image; rerun main and import suites; retain JUnit reports |
 | P1 | Import application dependency installation is unverified | Resolve its own lockfile in isolation, audit it, and run its tests without borrowing dependencies from the main application |
 | P1 | AWS overlay contains placeholders | Replace ECR digest, RDS endpoint, region, DNS, certificate, IAM role, and bucket placeholders through a reviewed environment configuration process |

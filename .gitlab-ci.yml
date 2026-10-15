@@ -25,14 +25,19 @@ variables:
   CI_RUNTIME_IMAGE: "laravelops-ci-runtime:$CI_COMMIT_SHA"
 
 cache:
-  key:
-    files:
-      - app/composer.lock
-      - app/import/composer.lock
-      - app/package-lock.json
-  paths:
-    - .cache/composer/
-    - .cache/npm/
+  - key:
+      prefix: composer
+      files:
+        - app/composer.lock
+        - app/import/composer.lock
+    paths:
+      - .cache/composer/
+  - key:
+      prefix: npm
+      files:
+        - app/package-lock.json
+    paths:
+      - .cache/npm/
 
 .docker:
   image: docker:27.5.1-cli

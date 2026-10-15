@@ -8,7 +8,7 @@ The project started as a legacy CMS with weak administrative route protection, i
 
 The current application image was built from Git HEAD `b93a003af05e` plus dirty snapshot `a77bbe2d838a` and validated on the dedicated Minikube profile `laravelops-smoke`. Twenty migrations completed against isolated MySQL, both application and database Pods became Ready, the PVC bound successfully, and `/` plus `/health` returned HTTP 200 through the Service and NGINX Ingress.
 
-This is a local platform validation, not a production deployment. The AWS overlay is design-only, no GitLab pipeline has run for the current changes, the latest image has not run a fresh PHPUnit suite, known vulnerability findings remain, and credential rotation is unconfirmed.
+This is a local platform validation, not a production deployment. The AWS overlay is design-only, and GitLab pipeline `#2952606200` for commit `a66eda8c` was rejected during configuration validation before any job ran because one cache key referenced three files. The cache is now split by package manager, but the corrected configuration has not been rerun. The latest image has not run a fresh PHPUnit suite, known vulnerability findings remain, and credential rotation is unconfirmed.
 
 ## Problem statement
 
@@ -24,7 +24,7 @@ The modernization work addressed four practical risks:
 ```mermaid
 flowchart LR
     Developer[Developer workstation]
-    GitLab[GitLab CI definition<br/>not executed for current changes]
+    GitLab[GitLab CI definition<br/>first attempt rejected before jobs;<br/>corrected config not rerun]
 
     subgraph Compose[Docker Compose — locally verified]
         ComposeApp[Laravel + NGINX + PHP-FPM]
@@ -128,7 +128,7 @@ The AWS overlay must not be applied. Its blockers are documented in [the Kuberne
 | Local Kubernetes resources | Laravel/MySQL Ready, PVC Bound, Service endpoints Ready | Verified on `laravelops-smoke` |
 | HTTP smoke tests | `/` and `/health` returned 200 through Service and Ingress | Verified with the current image |
 | Kustomize | Local and AWS overlays render | Static validation; AWS remains design-only |
-| GitLab CI | Fail-closed jobs and dependency graph are defined | No real GitLab pipeline executed |
+| GitLab CI | Pipeline `#2952606200` reached GitLab configuration validation | Rejected before jobs; corrected cache configuration not rerun |
 | Security findings | Composer, NPM, and Trivy findings remain | Release blocker |
 
 Detailed evidence is mapped in [docs/evidence-matrix.md](docs/evidence-matrix.md).
@@ -147,6 +147,8 @@ scripts/ci/test-required-gates.sh
 ```
 
 Local checks are not evidence of GitLab Runner execution.
+
+GitLab pipeline `#2952606200` exposed a platform-specific schema limit: `cache:key:files` accepts at most two paths. The Composer and NPM caches now use separate entries, keeping every cache key within that limit. A new branch or merge request pipeline is still required to validate the corrected configuration and execute the jobs on a real Runner.
 
 ## Repository map
 
@@ -171,7 +173,8 @@ Local checks are not evidence of GitLab Runner execution.
 - Known Composer, NPM, and container findings have not been fully remediated. The last recorded Trivy result was 1,717 HIGH and 58 CRITICAL findings; it was not rerun for the latest image.
 - The latest runtime image does not contain PHPUnit development dependencies, and the cached testing image has an older `composer.lock`.
 - The import application's independent dependency installation remains unverified.
-- No current GitLab pipeline, AWS deployment, Terraform plan/apply, Argo CD sync, production migration, or production smoke test has occurred.
+- No GitLab pipeline has executed the jobs successfully for the corrected configuration. Pipeline `#2952606200` stopped at configuration validation before creating jobs.
+- No AWS deployment, Terraform plan/apply, Argo CD sync, production migration, or production smoke test has occurred.
 - AWS secret delivery, immutable ECR image publication, RDS wiring, ALB/DNS/TLS, shared sessions, and persistent uploads are not implemented and verified end to end.
 - Revocation of the previously exposed GitLab token and rotation of the old kubeconfig client credential remain unconfirmed.
 
