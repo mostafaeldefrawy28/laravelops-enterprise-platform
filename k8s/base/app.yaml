@@ -3,11 +3,11 @@ kind: Service
 metadata:
   name: sami-laravel-app
   labels:
-    app: sami-laravel-app
-    environment: production
+    app.kubernetes.io/name: sami-laravel-app
+    app.kubernetes.io/part-of: laravelops-enterprise-platform
 spec:
   selector:
-    app: sami-laravel-app
+    app.kubernetes.io/name: sami-laravel-app
   ports:
     - name: http
       port: 80
@@ -18,17 +18,23 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: sami-laravel-app
+  labels:
+    app.kubernetes.io/name: sami-laravel-app
+    app.kubernetes.io/part-of: laravelops-enterprise-platform
+  annotations:
+    platform.laravelops/session-semantics: "single-replica-file-sessions"
+    platform.laravelops/upload-semantics: "ephemeral-emptyDir-not-persistent"
 spec:
-  replicas: 2
+  replicas: 1
   revisionHistoryLimit: 3
   selector:
     matchLabels:
-      app: sami-laravel-app
+      app.kubernetes.io/name: sami-laravel-app
   template:
     metadata:
       labels:
-        app: sami-laravel-app
-        environment: production
+        app.kubernetes.io/name: sami-laravel-app
+        app.kubernetes.io/part-of: laravelops-enterprise-platform
     spec:
       serviceAccountName: sami-laravel-app
       automountServiceAccountToken: false
@@ -39,11 +45,9 @@ spec:
         fsGroup: 33
         seccompProfile:
           type: RuntimeDefault
-      imagePullSecrets:
-        - name: gitlab-registry
       containers:
         - name: app
-          image: sami-website:latest
+          image: registry.invalid/laravelops-enterprise-platform@sha256:0000000000000000000000000000000000000000000000000000000000000000
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -64,12 +68,16 @@ spec:
               port: http
             initialDelaySeconds: 20
             periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
           livenessProbe:
             httpGet:
               path: /health
               port: http
             initialDelaySeconds: 60
             periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
           resources:
             requests:
               cpu: 100m

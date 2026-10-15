@@ -1,14 +1,16 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: sami-website
+  name: laravelops-enterprise-platform-aws
   namespace: argocd
+  annotations:
+    platform.laravelops/deployment-status: "NOT_DEPLOYABLE"
 spec:
   project: default
   source:
-    repoURL: https://gitlab.com/defo14/sami-website.git
+    repoURL: https://gitlab.com/defo14/laravelops-enterprise-platform.git
     targetRevision: main
-    path: k8s
+    path: k8s/overlays/aws
   destination:
     server: https://kubernetes.default.svc
     namespace: sami-website

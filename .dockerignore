@@ -16,6 +16,9 @@ app/.env.*
 !app/.env.example
 app/vendor
 app/node_modules
+app/import
+app/public/storage
+app/storage/app/*
 app/storage/logs/*.log
 app/storage/framework/cache/*
 app/storage/framework/sessions/*
@@ -24,4 +27,6 @@ app/bootstrap/cache/*.php
 
 docker-compose*.yml
 README.md
+docs
+scripts
 k8s/secret*.yaml

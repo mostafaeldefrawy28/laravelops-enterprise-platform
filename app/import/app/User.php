@@ -19,6 +19,11 @@ class User extends Authenticatable
         'name', 'email', 'password',
     ];
 
+    // Grant admin access only through trusted server-side assignment, never mass assignment.
+    protected $attributes = [
+        'is_admin' => false,
+    ];
+
     /**
      * The attributes that should be hidden for arrays.
      *
@@ -35,5 +40,6 @@ class User extends Authenticatable
      */
     protected $casts = [
         'email_verified_at' => 'datetime',
+        'is_admin' => 'boolean',
     ];
 }

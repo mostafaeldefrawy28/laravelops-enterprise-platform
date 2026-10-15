@@ -3,15 +3,11 @@ kind: Ingress
 metadata:
   name: sami-laravel-app
   annotations:
-    kubernetes.io/ingress.class: nginx
-    cert-manager.io/cluster-issuer: letsencrypt-prod
+    platform.laravelops/environment: "local-development"
 spec:
-  tls:
-    - hosts:
-        - samijarallah.com
-      secretName: sami-website-tls
+  ingressClassName: nginx
   rules:
-    - host: samijarallah.com
+    - host: laravelops.localhost
       http:
         paths:
           - path: /

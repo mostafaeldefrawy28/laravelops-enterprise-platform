@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sami-laravel-app
+  annotations:
+    platform.laravelops/deployment-status: "NOT_DEPLOYABLE"
+    platform.laravelops/blockers: "image,secrets,rds-endpoint,s3-driver,shared-sessions"
+spec:
+  replicas: 1
+  template:
+    metadata:
+      annotations:
+        platform.laravelops/deployment-status: "NOT_DEPLOYABLE"
+    spec:
+      containers:
+        - name: app
+          imagePullPolicy: IfNotPresent

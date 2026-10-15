@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sami-website
+resources:
+  - ../../base
+  - mysql.yaml
+  - ingress.yaml
+patches:
+  - path: configmap-patch.yaml
+  - path: deployment-patch.yaml
+images:
+  - name: registry.invalid/laravelops-enterprise-platform
+    newName: laravelops
+    newTag: local-b93a003af05e-dirty-a77bbe2d838a

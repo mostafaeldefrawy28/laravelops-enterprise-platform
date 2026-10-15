@@ -2,56 +2,59 @@ services:
   app:
     build:
       context: .
-    image: "${COMPOSE_IMAGE:-sami-laravel-app:local}"
-    restart: unless-stopped
+      target: runtime
+    image: laravelops:local
     environment:
-      APP_NAME: "${APP_NAME:-Sami Website}"
-      APP_ENV: "${APP_ENV:-local}"
-      APP_DEBUG: "${APP_DEBUG:-true}"
-      APP_KEY: "${APP_KEY:?Set APP_KEY in .env}"
-      APP_URL: "${APP_URL:-http://localhost:8081}"
-      LOG_CHANNEL: "${LOG_CHANNEL:-stack}"
-      DB_CONNECTION: "${DB_CONNECTION:-mysql}"
-      DB_HOST: "${DB_HOST:-db}"
-      DB_PORT: "${DB_PORT:-3306}"
-      DB_DATABASE: "${DB_DATABASE:-kaiangro_sami}"
-      DB_USERNAME: "${DB_USERNAME:-laravel}"
-      DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
-      CACHE_DRIVER: "${CACHE_DRIVER:-file}"
-      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-sync}"
-      SESSION_DRIVER: "${SESSION_DRIVER:-file}"
+      APP_NAME: LaravelOps Local
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_KEY: "${LOCAL_APP_KEY:?Run scripts/local-up.sh to generate .env.local}"
+      APP_URL: "http://localhost:${LOCAL_APP_PORT:-8081}"
+      LOG_CHANNEL: stderr
+      DB_CONNECTION: mysql
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_DATABASE: laravelops_local
+      DB_USERNAME: laravelops
+      DB_PASSWORD: "${LOCAL_DB_PASSWORD:?Set LOCAL_DB_PASSWORD in .env.local}"
+      DATABASE_URL: ""
+      CACHE_DRIVER: file
+      QUEUE_CONNECTION: sync
+      SESSION_DRIVER: file
+      MAIL_DRIVER: log
+      FILESYSTEM_DRIVER: local
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "${APP_PORT:-8081}:8080"
+      - "127.0.0.1:${LOCAL_APP_PORT:-8081}:8080"
     volumes:
       - app_storage:/var/www/storage
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
-      interval: 30s
+      test: ["CMD", "curl", "-fsS", "--max-time", "3", "http://127.0.0.1:8080/health"]
+      interval: 3s
       timeout: 5s
-      retries: 5
+      start_period: 10s
+      retries: 20
 
   db:
-    image: mysql:8.0
-    restart: unless-stopped
-    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     environment:
-      MYSQL_DATABASE: "${DB_DATABASE:-kaiangro_sami}"
-      MYSQL_USER: "${DB_USERNAME:-laravel}"
-      MYSQL_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
-      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}"
-    ports:
-      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+      MYSQL_DATABASE: laravelops_local
+      MYSQL_USER: laravelops
+      MYSQL_PASSWORD: "${LOCAL_DB_PASSWORD:?Set LOCAL_DB_PASSWORD in .env.local}"
+      MYSQL_ROOT_PASSWORD: "${LOCAL_DB_ROOT_PASSWORD:?Set LOCAL_DB_ROOT_PASSWORD in .env.local}"
     volumes:
       - dbdata:/var/lib/mysql
-      - ./kaiangro_sami.sql:/docker-entrypoint-initdb.d/001-kaiangro_sami.sql:ro,Z
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
-      interval: 10s
+      test:
+        - CMD-SHELL
+        - MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP -h 127.0.0.1 -u"$${MYSQL_USER}" --database="$${MYSQL_DATABASE}" --execute='SELECT 1' --silent >/dev/null
+      interval: 3s
       timeout: 5s
-      retries: 10
+      start_period: 30s
+      retries: 40
 
 volumes:
   dbdata:

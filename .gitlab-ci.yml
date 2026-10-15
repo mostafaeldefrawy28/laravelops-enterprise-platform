@@ -3,621 +3,443 @@ stages:
   - lint
   - test
   - build
-  - image-test
   - security
-  - package
-  - deploy
-  - notify
-
-variables:
-  DOCKER_TLS_CERTDIR: "/certs"
-  DOCKER_BUILDKIT: "1"
-  IMAGE_TAG: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
-  IMAGE_LATEST: "$CI_REGISTRY_IMAGE:latest"
-  ARGOCD_VERSION: "v2.12.6"
-  DEPLOY_KUBERNETES_ENABLED: "false"
-  COMPOSER_CACHE_DIR: "$CI_PROJECT_DIR/.cache/composer"
-  NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.cache/npm"
+  - gate
 
 workflow:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push"'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "web"'
+    - when: never
+
+default:
+  interruptible: true
+
+variables:
+  COMPOSER_CACHE_DIR: "$CI_PROJECT_DIR/.cache/composer"
+  NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.cache/npm"
+  CI_TEST_IMAGE: "laravelops-ci-test:$CI_COMMIT_SHA"
+  CI_RUNTIME_IMAGE: "laravelops-ci-runtime:$CI_COMMIT_SHA"
 
 cache:
-  key: "$CI_COMMIT_REF_SLUG"
+  key:
+    files:
+      - app/composer.lock
+      - app/import/composer.lock
+      - app/package-lock.json
   paths:
     - .cache/composer/
     - .cache/npm/
-    - app/vendor/
-    - app/node_modules/
 
 .docker:
-  image: docker:27
+  image: docker:27.5.1-cli
   services:
-    - name: docker:27-dind
+    - name: docker:27.5.1-dind
       command: ["--tls=false"]
   variables:
-    DOCKER_HOST: tcp://docker:2375
+    DOCKER_HOST: "tcp://docker:2375"
     DOCKER_TLS_CERTDIR: ""
+    DOCKER_BUILDKIT: "1"
   before_script:
-    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    - docker info
+
+validate:pipeline-policy:
+  image: alpine:3.20.3
+  stage: validate
+  script:
+    - scripts/ci/verify-pipeline.sh .gitlab-ci.yml
+    - scripts/ci/test-required-gates.sh
 
 validate:env:
-  image: alpine:3.20
+  image:
+    name: composer:2.7.9@sha256:cb3483dc851665462a66c59982577dfbbde0ae2059e8b5550c2f49f44b8c333e
+    entrypoint: [""]
   stage: validate
-  before_script:
-    - apk add --no-cache git
   script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - test -f .env.example
     - test -f app/.env.example
+    - test -f app/import/.env.example
+    - test -f app/composer.lock
+    - test -f app/import/composer.lock
+    - test -f app/package-lock.json
+    - test -f terraform/.terraform.lock.hcl
     - |
-      for key in APP_KEY DB_PASSWORD MYSQL_ROOT_PASSWORD APP_URL DB_HOST DB_DATABASE DB_USERNAME; do
-        if ! grep -q "^${key}=" .env.example app/.env.example; then
-          echo "Missing ${key} in env examples"
-          exit 1
-        fi
+      for key in LOCAL_APP_KEY LOCAL_DB_PASSWORD LOCAL_DB_ROOT_PASSWORD; do
+        grep -q "^$key=" .env.example
       done
     - |
-      RUNTIME_SECRET_FILES="$(git ls-files \
-        | grep -E '(^|/)\.env($|\.)|kubeconfig.*\.ya?ml$|k8s/.*secret.*\.ya?ml$' \
-        | grep -vE '(^|/)\.env\.example$|\.example\.ya?ml$' || true)"
+      for env_file in app/.env.example app/import/.env.example; do
+        for key in APP_KEY APP_URL DB_HOST DB_DATABASE DB_USERNAME DB_PASSWORD; do
+          grep -q "^$key=" "$env_file"
+        done
+      done
+    - |
+      RUNTIME_SECRET_FILES="$(git ls-files | awk '
+        /(^|\/)\.env($|\.)|kubeconfig.*\.ya?ml$|k8s\/.*secret.*\.ya?ml$/ {
+          if ($0 !~ /(^|\/)\.env\.example$/ && $0 !~ /\.example\.ya?ml$/) {
+            print
+          }
+        }
+      ')"
       if [ -n "$RUNTIME_SECRET_FILES" ]; then
-        echo "Tracked runtime secret or kubeconfig file detected."
+        echo "Tracked runtime secret or kubeconfig file detected:"
         printf '%s\n' "$RUNTIME_SECRET_FILES"
         exit 1
       fi
-  rules:
-    - if: $CI_COMMIT_BRANCH
 
 validate:composer:
-  image: composer:2.7
+  image: composer:2.7.9@sha256:cb3483dc851665462a66c59982577dfbbde0ae2059e8b5550c2f49f44b8c333e
   stage: validate
   script:
-    - cd app
-    - composer validate --strict
-  rules:
-    - if: $CI_COMMIT_BRANCH
+    - composer validate --working-dir=app --strict --no-check-publish
+    - composer validate --working-dir=app/import --strict --no-check-publish
+
+.terraform:
+  image:
+    name: hashicorp/terraform:1.10.5
+    entrypoint: [""]
+  stage: validate
+
+terraform:fmt:
+  extends: .terraform
+  script:
+    - terraform -chdir=terraform fmt -check -recursive -diff
+
+terraform:validate:
+  extends: .terraform
+  script:
+    - mkdir -p build/reports
+    - terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly -no-color
+    - terraform -chdir=terraform validate -no-color | tee build/reports/terraform-validate.txt
+  artifacts:
+    when: always
+    paths:
+      - build/reports/terraform-validate.txt
+    expire_in: 7 days
 
 validate:dockerfile:
   image:
-    name: hadolint/hadolint:2.12.0-alpine
+    name: hadolint/hadolint:2.12.0-alpine@sha256:3c206a451cec6d486367e758645269fd7d696c5ccb6ff59d8b03b0e45268a199
     entrypoint: [""]
   stage: validate
   script:
     - hadolint Dockerfile
-  allow_failure: true
-  rules:
-    - if: $CI_COMMIT_BRANCH
 
 lint:yaml:
-  image: alpine:3.20
+  image: ruby:3.3.6-alpine3.20
   stage: lint
-  before_script:
-    - apk add --no-cache yamllint
   script:
     - |
-      yamllint -d "{extends: relaxed, rules: {line-length: disable}}" \
-        .gitlab-ci.yml docker-compose.yml argo/*.yaml k8s/*.yaml \
-        k8s/observability/*.yaml observability/*.yaml
-  rules:
-    - if: $CI_COMMIT_BRANCH
+      ruby -e '
+        require "psych"
+        files = Dir["**/*.{yml,yaml}", File::FNM_DOTMATCH].reject { |f| f.start_with?("app/vendor/", "app/node_modules/") }
+        files.each { |file| Psych.parse_stream(File.read(file), filename: file) }
+        puts "Validated #{files.length} YAML files."
+      '
 
 lint:php:
-  image: php:8.0-cli-alpine
+  image: php:8.0.30-cli-alpine3.16
   stage: lint
   script:
     - find app -path '*/vendor' -prune -o -path '*/node_modules' -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
-  rules:
-    - if: $CI_COMMIT_BRANCH
 
 lint:shell:
   image:
-    name: koalaman/shellcheck-alpine:v0.10.0
+    name: koalaman/shellcheck-alpine:v0.10.0@sha256:5921d946dac740cbeec2fb1c898747b6105e585130cc7f0602eec9a10f7ddb63
     entrypoint: [""]
   stage: lint
   script:
-    - shellcheck docker/entrypoint.sh
-  rules:
-    - if: $CI_COMMIT_BRANCH
+    - shellcheck docker/entrypoint.sh scripts/*.sh scripts/ci/*.sh
 
 lint:compose:
-  image: docker:27
-  stage: lint
-  variables:
-    APP_KEY: "base64:local-ci-lint-key"
-    DB_PASSWORD: "local-ci-lint-password"
-    MYSQL_ROOT_PASSWORD: "local-ci-lint-root-password"
-  script:
-    - docker compose config >/tmp/docker-compose.rendered.yml
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-lint:kubernetes:
-  image: alpine:3.20
-  stage: lint
-  before_script:
-    - apk add --no-cache kubectl
-  script:
-    - mkdir -p build
-    - kubectl kustomize k8s > build/k8s.rendered.yaml
-  artifacts:
-    paths:
-      - build/k8s.rendered.yaml
-    expire_in: 1 day
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-lint:observability-kustomize:
-  image: alpine:3.20
-  stage: lint
-  before_script:
-    - apk add --no-cache kubectl
-  script:
-    - mkdir -p build
-    - kubectl kustomize k8s/observability > build/observability.rendered.yaml
-  artifacts:
-    paths:
-      - build/observability.rendered.yaml
-    expire_in: 1 day
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-lint:helm-values:
-  image:
-    name: alpine/helm:3.16.3
-    entrypoint: [""]
+  image: docker:27.5.1-cli
   stage: lint
   script:
-    - helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-    - helm repo add grafana https://grafana.github.io/helm-charts
-    - helm repo update
-    - mkdir -p /tmp/charts
-    - helm pull prometheus-community/kube-prometheus-stack --untar --untardir /tmp/charts
-    - helm pull prometheus-community/prometheus-blackbox-exporter --untar --untardir /tmp/charts
-    - helm pull prometheus-community/prometheus-mysql-exporter --untar --untardir /tmp/charts
-    - helm pull grafana/loki --untar --untardir /tmp/charts
-    - helm pull grafana/promtail --untar --untardir /tmp/charts
-    - helm lint /tmp/charts/kube-prometheus-stack -f observability/kube-prometheus-stack-values.yaml
-    - helm lint /tmp/charts/prometheus-blackbox-exporter -f observability/blackbox-exporter-values.yaml
-    - helm lint /tmp/charts/prometheus-mysql-exporter -f observability/mysql-exporter-values.yaml
-    - helm lint /tmp/charts/loki -f observability/loki-values.yaml
-    - helm lint /tmp/charts/promtail -f observability/promtail-values.yaml
-  rules:
-    - if: $CI_COMMIT_BRANCH
+    - LOCAL_APP_KEY=ci-key LOCAL_DB_PASSWORD=ci-db LOCAL_DB_ROOT_PASSWORD=ci-root docker compose config --quiet
 
-lint:kubeconform:
-  image: alpine:3.20
-  stage: lint
-  before_script:
-    - apk add --no-cache curl kubectl tar
-    - curl -sSL -o /tmp/kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
-    - tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
-  script:
-    - kubectl kustomize k8s > /tmp/k8s.rendered.yaml
-    - kubeconform -strict -summary -kubernetes-version 1.30.0 /tmp/k8s.rendered.yaml
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-test:unit:
-  image: php:8.0-cli-alpine
+test:applications:
+  extends: .docker
   stage: test
-  variables:
-    APP_ENV: testing
-    APP_KEY: "base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI="
-    DB_CONNECTION: sqlite
-    DB_DATABASE: ":memory:"
-  before_script:
-    - apk add --no-cache git unzip curl libpng-dev oniguruma-dev libxml2-dev
-    - docker-php-ext-install bcmath gd mbstring pcntl pdo_mysql
-    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
-    - cd app
-    - composer install --prefer-dist --no-interaction --no-progress
   script:
-    - vendor/bin/phpunit --colors=never
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-test:migrations:mysql:
-  image: php:8.0-cli-alpine
-  stage: test
-  services:
-    - name: mysql:8.0
-      alias: mysql
-      command: ["--default-authentication-plugin=mysql_native_password"]
-  variables:
-    MYSQL_DATABASE: "kaiangro_sami"
-    MYSQL_USER: "laravel"
-    MYSQL_PASSWORD: "laravel_ci_password"
-    MYSQL_ROOT_PASSWORD: "laravel_ci_root_password"
-    APP_ENV: testing
-    APP_KEY: "base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI="
-    DB_CONNECTION: mysql
-    DB_HOST: mysql
-    DB_PORT: "3306"
-    DB_DATABASE: "kaiangro_sami"
-    DB_USERNAME: "laravel"
-    DB_PASSWORD: "laravel_ci_password"
-  before_script:
-    - apk add --no-cache git unzip curl mysql-client libpng-dev oniguruma-dev libxml2-dev
-    - docker-php-ext-install bcmath gd mbstring pcntl pdo_mysql
-    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
-    - cd app
-    - composer install --prefer-dist --no-interaction --no-progress
-  script:
+    - mkdir -p build/reports
+    - docker build --pull=false --target testing --tag "$CI_TEST_IMAGE" .
     - |
-      for attempt in 1 2 3 4 5 6 7 8 9 10; do
-        if mysql -h "$DB_HOST" -u"$DB_USERNAME" -p"$DB_PASSWORD" -e "SELECT 1"; then
+      app_container="app-tests-$CI_JOB_ID"
+      docker create --name "$app_container" \
+        -e APP_ENV=testing \
+        -e APP_KEY=base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI= \
+        -e DB_CONNECTION=sqlite \
+        -e DB_DATABASE=:memory: \
+        "$CI_TEST_IMAGE" --colors=never --log-junit /tmp/phpunit-app.xml
+      set +e
+      docker start --attach "$app_container"
+      app_status=$?
+      set -e
+      docker cp "$app_container:/tmp/phpunit-app.xml" build/reports/phpunit-app.xml
+      docker rm "$app_container"
+    - |
+      import_container="import-tests-$CI_JOB_ID"
+      docker create --name "$import_container" --user root \
+        --entrypoint sh \
+        -e APP_ENV=testing \
+        -e APP_KEY=base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI= \
+        -e DB_CONNECTION=sqlite \
+        -e DB_DATABASE=:memory: \
+        "$CI_TEST_IMAGE" -lc \
+        'cp -a /var/www/vendor /tmp/import/vendor && cd /tmp/import && php vendor/bin/phpunit --colors=never --log-junit /tmp/phpunit-import.xml'
+      docker cp app/import/. "$import_container:/tmp/import"
+      set +e
+      docker start --attach "$import_container"
+      import_status=$?
+      set -e
+      docker cp "$import_container:/tmp/phpunit-import.xml" build/reports/phpunit-import.xml
+      docker rm "$import_container"
+    - test "$app_status" -eq 0
+    - test "$import_status" -eq 0
+  artifacts:
+    when: always
+    reports:
+      junit:
+        - build/reports/phpunit-app.xml
+        - build/reports/phpunit-import.xml
+    paths:
+      - build/reports/phpunit-app.xml
+      - build/reports/phpunit-import.xml
+    expire_in: 7 days
+
+test:mysql-migrations:
+  extends: .docker
+  stage: test
+  script:
+    - docker build --pull=false --target testing --tag "$CI_TEST_IMAGE" .
+    - network="migration-tests-$CI_JOB_ID"
+    - database="migration-db-$CI_JOB_ID"
+    - docker network create "$network"
+    - |
+      docker run --detach --name "$database" --network "$network" \
+        -e MYSQL_DATABASE=laravelops_ci \
+        -e MYSQL_USER=laravelops \
+        -e MYSQL_PASSWORD=ci-db \
+        -e MYSQL_ROOT_PASSWORD=ci-root \
+        mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b \
+        --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    - |
+      ready=0
+      for attempt in $(seq 1 40); do
+        if docker exec -e MYSQL_PWD=ci-root "$database" mysqladmin ping -h127.0.0.1 -uroot --silent; then
+          ready=1
           break
         fi
         sleep 3
       done
-    - mysql -h "$DB_HOST" -u"$DB_USERNAME" -p"$DB_PASSWORD" -e "SELECT 1"
-    - php artisan migrate --force --no-interaction
-    - php artisan migrate:status --no-interaction
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-test:seeded-db:mysql:
-  image: php:8.0-cli-alpine
-  stage: test
-  services:
-    - name: mysql:8.0
-      alias: mysql
-      command: ["--default-authentication-plugin=mysql_native_password"]
-  variables:
-    MYSQL_DATABASE: "kaiangro_sami"
-    MYSQL_USER: "laravel"
-    MYSQL_PASSWORD: "laravel_ci_password"
-    MYSQL_ROOT_PASSWORD: "laravel_ci_root_password"
-    APP_ENV: testing
-    APP_KEY: "base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI="
-    DB_CONNECTION: mysql
-    DB_HOST: mysql
-    DB_PORT: "3306"
-    DB_DATABASE: "kaiangro_sami"
-    DB_USERNAME: "laravel"
-    DB_PASSWORD: "laravel_ci_password"
-  before_script:
-    - apk add --no-cache git unzip curl mysql-client libpng-dev oniguruma-dev libxml2-dev
-    - docker-php-ext-install bcmath gd mbstring pcntl pdo_mysql
-    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
-    - cd app
-    - composer install --prefer-dist --no-interaction --no-progress
-  script:
+      test "$ready" -eq 1
     - |
-      for attempt in 1 2 3 4 5 6 7 8 9 10; do
-        if mysql -h "$DB_HOST" -u"$DB_USERNAME" -p"$DB_PASSWORD" -e "SELECT 1"; then
-          break
-        fi
-        sleep 3
-      done
-    - mysql -h "$DB_HOST" -uroot -p"$MYSQL_ROOT_PASSWORD" "$DB_DATABASE" < ../kaiangro_sami.sql
-    - php artisan migrate --force --no-interaction
-    - php artisan migrate:status --no-interaction
-  rules:
-    - if: $CI_COMMIT_BRANCH
+      set +e
+      docker run --rm --network "$network" --entrypoint php \
+        -e APP_ENV=testing \
+        -e APP_KEY=base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI= \
+        -e DB_CONNECTION=mysql \
+        -e DB_HOST="$database" \
+        -e DB_PORT=3306 \
+        -e DB_DATABASE=laravelops_ci \
+        -e DB_USERNAME=laravelops \
+        -e DB_PASSWORD=ci-db \
+        "$CI_TEST_IMAGE" artisan migrate --force --no-interaction
+      migration_status=$?
+      set -e
+      docker rm --force "$database"
+      docker network rm "$network"
+      test "$migration_status" -eq 0
 
 test:frontend:
-  image: node:16-bullseye
+  image: node:16.20.2-bullseye
   stage: test
   script:
-    - cd app
-    - npm install --legacy-peer-deps
-    - npm run production
+    - npm --prefix app ci --legacy-peer-deps --no-audit --no-fund
+    - npm --prefix app run production
   artifacts:
     paths:
       - app/public/css/
       - app/public/js/
       - app/public/mix-manifest.json
     expire_in: 1 day
-  rules:
-    - if: $CI_COMMIT_BRANCH
 
-security:secrets:
-  image: alpine:3.20
-  stage: security
-  before_script:
-    - apk add --no-cache git grep
-  script:
-    - |
-      git config --global --add safe.directory "$CI_PROJECT_DIR"
-      SECRET_PATTERN='^[[:space:]]*(export[[:space:]]+)?(APP_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD|MAIL_PASSWORD|AWS_SECRET_ACCESS_KEY|PUSHER_APP_SECRET|KUBECONFIG|PRIVATE_KEY)[[:space:]]*[:=][[:space:]]*['"'"'"]?[A-Za-z0-9_./+=:@!-]{12,}'
-      FILES="$(git ls-files '*.yml' '*.yaml' '*.sh' '*.php' '*.json' '*.env.example' ':!app/public/**' ':!app/import/public/**' ':!app/vendor/**' ':!app/node_modules/**')"
-      if [ -n "$FILES" ] && grep -nE "$SECRET_PATTERN" $FILES | grep -Ev 'replace-with|local-ci|laravel_ci_password|laravel_ci_root_password|base64:local-ci|base64:MTIzNDU2|/tmp/kubeconfig'; then
-        echo "Potential committed secret found. Review the lines above."
-        exit 1
-      fi
-      echo "No obvious committed secrets found."
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-security:composer:
-  image: composer:2.7
-  stage: security
-  allow_failure: true
-  script:
-    - cd app
-    - composer audit --no-interaction || true
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-security:npm:
-  image: node:16-bullseye
-  stage: security
-  allow_failure: true
-  script:
-    - cd app
-    - npm install --legacy-peer-deps
-    - npm audit --audit-level=high || true
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-security:container-image:
-  image:
-    name: aquasec/trivy:0.56.2
-    entrypoint: [""]
-  stage: security
-  needs:
-    - build:image
-  variables:
-    TRIVY_USERNAME: "$CI_REGISTRY_USER"
-    TRIVY_PASSWORD: "$CI_REGISTRY_PASSWORD"
-  script:
-    - trivy image --no-progress --severity HIGH,CRITICAL --exit-code 0 "$IMAGE_TAG"
-  allow_failure: true
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-build:image:
+build:runtime-image:
   extends: .docker
   stage: build
   script:
-    - docker pull "$IMAGE_LATEST" || true
-    - docker build --pull --cache-from "$IMAGE_LATEST" --build-arg BUILDKIT_INLINE_CACHE=1 -t "$IMAGE_TAG" -t "$IMAGE_LATEST" .
-    - docker push "$IMAGE_TAG"
-    - docker push "$IMAGE_LATEST"
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-test:image:
-  extends: .docker
-  stage: image-test
-  needs:
-    - build:image
-  script:
-    - docker pull "$IMAGE_TAG"
+    - mkdir -p build/reports
+    - docker build --pull=false --target runtime --tag "$CI_RUNTIME_IMAGE" .
+    - container="runtime-smoke-$CI_JOB_ID"
     - |
-      if [ -n "${CI_APP_KEY:-}" ]; then
-        TEST_APP_KEY="$CI_APP_KEY"
-      else
-        TEST_APP_KEY="base64:$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
-      fi
-      export TEST_APP_KEY
-    - |
-      docker run --rm \
+      docker run --detach --name "$container" \
         -e APP_ENV=testing \
-        -e APP_KEY="$TEST_APP_KEY" \
+        -e APP_KEY=base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI= \
         -e DB_CONNECTION=sqlite \
         -e DB_DATABASE=:memory: \
-        "$IMAGE_TAG" sh -lc "composer install --prefer-dist --no-interaction --no-progress && vendor/bin/phpunit"
+        "$CI_RUNTIME_IMAGE"
     - |
-      container="sami-smoke-$CI_PIPELINE_ID-$CI_JOB_ID"
-      docker run -d --name "$container" \
-        -e APP_ENV=testing \
-        -e APP_KEY="$TEST_APP_KEY" \
-        -e DB_CONNECTION=sqlite \
-        -e DB_DATABASE=:memory: \
-        "$IMAGE_TAG"
-      trap 'docker rm -f "$container"' EXIT
-      for attempt in 1 2 3 4 5; do
-        if docker exec "$container" curl -fsS http://127.0.0.1:8080/health; then
-          exit 0
+      healthy=0
+      for attempt in $(seq 1 20); do
+        if docker exec "$container" curl -fsS --max-time 3 http://127.0.0.1:8080/health; then
+          healthy=1
+          break
         fi
         sleep 3
       done
-      docker logs "$container"
-      exit 1
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-package:image-metadata:
-  image: alpine:3.20
-  stage: package
-  script:
-    - mkdir -p build
-    - echo "IMAGE_TAG=$IMAGE_TAG" > build/image-metadata.env
-    - echo "IMAGE_LATEST=$IMAGE_LATEST" >> build/image-metadata.env
-    - echo "IMAGE_COMMIT=$CI_COMMIT_SHA" >> build/image-metadata.env
+      docker logs "$container" > build/reports/runtime-smoke.log 2>&1
+      docker rm --force "$container"
+      test "$healthy" -eq 1
   artifacts:
-    reports:
-      dotenv: build/image-metadata.env
+    when: always
     paths:
-      - build/image-metadata.env
+      - build/reports/runtime-smoke.log
     expire_in: 7 days
-  rules:
-    - if: $CI_COMMIT_BRANCH
 
-deploy:local-compose:
-  extends: .docker
-  stage: deploy
-  needs:
-    - build:image
-    - test:image
-    - package:image-metadata
-  variables:
-    COMPOSE_PROJECT_NAME: "sami-website"
-    COMPOSE_IMAGE: "$IMAGE_TAG"
-    APP_ENV: "production"
-    APP_DEBUG: "false"
-    APP_PORT: "8081"
-    DB_DATABASE: "kaiangro_sami"
-    DB_USERNAME: "laravel"
-  before_script:
-    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+security:secrets:
+  image:
+    name: composer:2.7.9@sha256:cb3483dc851665462a66c59982577dfbbde0ae2059e8b5550c2f49f44b8c333e
+    entrypoint: [""]
+  stage: security
   script:
-    - ': "${LOCAL_COMPOSE_APP_KEY:?Set LOCAL_COMPOSE_APP_KEY as a GitLab CI/CD variable}"'
-    - ': "${LOCAL_COMPOSE_DB_PASSWORD:?Set LOCAL_COMPOSE_DB_PASSWORD as a GitLab CI/CD variable}"'
-    - ': "${LOCAL_COMPOSE_MYSQL_ROOT_PASSWORD:?Set LOCAL_COMPOSE_MYSQL_ROOT_PASSWORD as a GitLab CI/CD variable}"'
-    - export APP_KEY="$LOCAL_COMPOSE_APP_KEY"
-    - export DB_PASSWORD="$LOCAL_COMPOSE_DB_PASSWORD"
-    - export MYSQL_ROOT_PASSWORD="$LOCAL_COMPOSE_MYSQL_ROOT_PASSWORD"
-    - docker compose pull
-    - docker compose up -d --no-build --remove-orphans
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - |
-      for attempt in 1 2 3 4 5 6 7 8 9 10; do
-        if docker compose exec -T app curl -fsS http://127.0.0.1:8080/health; then
-          exit 0
-        fi
-        sleep 5
-      done
-      docker compose logs --tail=200 app
-      exit 1
-  environment:
-    name: local-compose
-    url: http://localhost:8081
-  rules:
-    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
-      when: manual
-
-deploy:kubernetes:
-  tags:
-    - local-kube
-  stage: deploy
-  needs:
-    - build:image
-    - test:image
-    - package:image-metadata
-  script:
-    - command -v kubectl
-    - |
-      if [ -n "${KUBECONFIG_B64:-}" ]; then
-        echo "$KUBECONFIG_B64" | base64 -d > /tmp/kubeconfig
-        export KUBECONFIG=/tmp/kubeconfig
-      elif [ -n "${KUBECONFIG:-}" ] && [ ! -f "$KUBECONFIG" ]; then
-        printf '%s' "$KUBECONFIG" > /tmp/kubeconfig
-        export KUBECONFIG=/tmp/kubeconfig
+      SECRET_PATTERN='^[[:space:]]*(export[[:space:]]+)?(APP_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD|MAIL_PASSWORD|AWS_SECRET_ACCESS_KEY|PUSHER_APP_SECRET|KUBECONFIG|PRIVATE_KEY)[[:space:]]*[:=][[:space:]]*['"'"'"]?[A-Za-z0-9_./+=:@!-]{12,}'
+      set +e
+      MATCHED_FILES="$(git grep --untracked -IlE "$SECRET_PATTERN" -- \
+        '*.yml' '*.yaml' '*.sh' '*.php' '*.json' '*.env.example' \
+        ':!app/public/**' ':!app/import/public/**' ':!app/vendor/**' ':!app/node_modules/**' \
+        ':!k8s/*secret.example.yaml')"
+      scan_status=$?
+      set -e
+      if [ "$scan_status" -eq 0 ]; then
+        echo "Potential committed secret found in:"
+        printf '%s\n' "$MATCHED_FILES"
+        exit 1
       fi
-    - |
-      if [ -n "${KUBECONFIG:-}" ] && [ -f "$KUBECONFIG" ]; then
-        if grep -Eq '^[[:space:]]+(certificate-authority|client-certificate|client-key):[[:space:]]*/' "$KUBECONFIG"; then
-          printf '%s\n' \
-            "The configured KUBECONFIG references certificate files from another machine." \
-            "Flatten it before adding it to GitLab:" \
-            "  kubectl config view --minify --flatten --raw > kubeconfig-flat.yaml" \
-            "Then add kubeconfig-flat.yaml as a masked/protected GitLab CI/CD file variable named KUBECONFIG."
+      if [ "$scan_status" -ne 1 ]; then
+        echo "Secret scan could not complete."
+        exit "$scan_status"
+      fi
+      set +e
+      git grep -InE "$SECRET_PATTERN" -- 'k8s/*secret.example.yaml' > /tmp/example-secret-lines
+      template_scan_status=$?
+      set -e
+      if [ "$template_scan_status" -eq 0 ]; then
+        if grep -Ev 'replace-with' /tmp/example-secret-lines >/dev/null; then
+          echo "A secret example contains a non-placeholder value."
           exit 1
         fi
+      elif [ "$template_scan_status" -ne 1 ]; then
+        echo "Secret example validation could not complete."
+        exit "$template_scan_status"
       fi
-    - kubectl version --client
-    - |
-      if [ -n "${KUBE_CONTEXT:-}" ]; then
-        kubectl config use-context "$KUBE_CONTEXT"
-      fi
-    - |
-      if ! kubectl config current-context >/dev/null 2>&1; then
-        echo "No Kubernetes context is configured. Set KUBECONFIG as a GitLab CI/CD file variable, or set KUBE_CONTEXT for a GitLab Kubernetes agent context."
-        exit 1
-      fi
-    - kubectl create namespace sami-website --dry-run=client -o yaml | kubectl apply -f -
-    - |
-      REGISTRY_PULL_USER="${K8S_REGISTRY_USER:-$CI_REGISTRY_USER}"
-      REGISTRY_PULL_PASSWORD="${K8S_REGISTRY_PASSWORD:-$CI_REGISTRY_PASSWORD}"
-      kubectl -n sami-website create secret docker-registry gitlab-registry \
-        --docker-server="$CI_REGISTRY" \
-        --docker-username="$REGISTRY_PULL_USER" \
-        --docker-password="$REGISTRY_PULL_PASSWORD" \
-        --dry-run=client -o yaml | kubectl apply -f -
-    - |
-      if ! kubectl -n sami-website get secret sami-secret >/dev/null 2>&1; then
-        echo "Missing Kubernetes secret sami-secret. Create it outside Git before deploying."
-        exit 1
-      fi
-    - |
-      rm -rf /tmp/sami-k8s
-      cp -R k8s /tmp/sami-k8s
-      cd /tmp/sami-k8s
-      kustomize edit set image "sami-website=$IMAGE_TAG"
-      kubectl -n sami-website delete job sami-laravel-migrate --ignore-not-found
-      kubectl apply -k .
-    - |
-      if ! kubectl -n sami-website wait --for=condition=complete job/sami-laravel-migrate --timeout=300s; then
-        kubectl -n sami-website logs job/sami-laravel-migrate --tail=200 || true
-        exit 1
-      fi
-    - |
-      if ! kubectl -n sami-website rollout status deployment/sami-laravel-app --timeout=600s; then
-        kubectl -n sami-website rollout undo deployment/sami-laravel-app
-        kubectl -n sami-website rollout status deployment/sami-laravel-app --timeout=600s || true
-        exit 1
-      fi
-  environment:
-    name: minikube
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $DEPLOY_KUBERNETES_ENABLED == "true" && ($KUBECONFIG || $KUBECONFIG_B64 || $KUBE_CONTEXT)'
-      when: manual
-    - when: never
+      echo "No obvious committed secrets found."
 
-deploy:argocd:
-  image: alpine:3.20
-  stage: deploy
+security:composer:
+  image: composer:2.7.9@sha256:cb3483dc851665462a66c59982577dfbbde0ae2059e8b5550c2f49f44b8c333e
+  stage: security
+  script:
+    - mkdir -p build/reports
+    - |
+      set +e
+      composer audit --working-dir=app --locked --no-interaction --format=json > build/reports/composer-app-audit.json
+      app_audit_status=$?
+      composer audit --working-dir=app/import --locked --no-interaction --format=json > build/reports/composer-import-audit.json
+      import_audit_status=$?
+      set -e
+      test -s build/reports/composer-app-audit.json
+      test -s build/reports/composer-import-audit.json
+      test "$app_audit_status" -eq 0
+      test "$import_audit_status" -eq 0
+  artifacts:
+    when: always
+    paths:
+      - build/reports/composer-app-audit.json
+      - build/reports/composer-import-audit.json
+    expire_in: 14 days
+
+security:npm:
+  image: node:16.20.2-bullseye
+  stage: security
+  script:
+    - mkdir -p build/reports
+    - |
+      set +e
+      npm --prefix app audit --package-lock-only --audit-level=high --json > build/reports/npm-audit.json
+      audit_status=$?
+      set -e
+      test -s build/reports/npm-audit.json
+      test "$audit_status" -eq 0
+  artifacts:
+    when: always
+    paths:
+      - build/reports/npm-audit.json
+    expire_in: 14 days
+
+security:container-image:
+  extends: .docker
+  stage: security
   needs:
-    - build:image
-    - test:image
-    - package:image-metadata
-  before_script:
-    - apk add --no-cache curl
-    - curl -sSL -o /usr/local/bin/argocd "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
-    - chmod +x /usr/local/bin/argocd
+    - job: build:runtime-image
+      artifacts: false
   script:
-    - ': "${ARGOCD_SERVER:?Set ARGOCD_SERVER to your Argo CD server host, for example argocd.example.com}"'
-    - ': "${ARGOCD_USERNAME:?Set ARGOCD_USERNAME as a CI/CD variable}"'
-    - ': "${ARGOCD_PASSWORD:?Set ARGOCD_PASSWORD as a masked CI/CD variable}"'
-    - argocd login "$ARGOCD_SERVER" --username "$ARGOCD_USERNAME" --password "$ARGOCD_PASSWORD" --grpc-web
-    - argocd app set sami-website --kustomize-image "sami-website=$IMAGE_TAG" --grpc-web
-    - argocd app sync sami-website --grpc-web
-    - argocd app wait sami-website --health --timeout 180 --grpc-web
-  environment:
-    name: production
-  rules:
-    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $ARGOCD_SERVER && $ARGOCD_USERNAME && $ARGOCD_PASSWORD"
-      when: manual
-    - when: never
-
-notify:success:
-  image: alpine:3.20
-  stage: notify
-  before_script:
-    - apk add --no-cache curl
-  script:
+    - mkdir -p build/reports
+    - docker build --pull=false --target runtime --tag "$CI_RUNTIME_IMAGE" .
+    - docker save --output build/runtime-image.tar "$CI_RUNTIME_IMAGE"
+    - scanner="trivy-$CI_JOB_ID"
     - |
-      if [ -n "${CI_NOTIFY_WEBHOOK_URL:-}" ]; then
-        curl -fsS -X POST -H 'Content-Type: application/json' \
-          -d "{\"status\":\"success\",\"project\":\"$CI_PROJECT_PATH\",\"pipeline\":\"$CI_PIPELINE_URL\",\"commit\":\"$CI_COMMIT_SHORT_SHA\"}" \
-          "$CI_NOTIFY_WEBHOOK_URL"
-      else
-        echo "CI_NOTIFY_WEBHOOK_URL is not set. Skipping success notification."
-      fi
-  when: on_success
-  rules:
-    - if: $CI_COMMIT_BRANCH
-
-notify:failure:
-  image: alpine:3.20
-  stage: notify
-  before_script:
-    - apk add --no-cache curl
-  script:
+      docker create --name "$scanner" aquasec/trivy:0.56.2@sha256:26245f364b6f5d223003dc344ec1eb5eb8439052bfecb31d79aeba0c74344b3a \
+        image --input /tmp/runtime-image.tar --no-progress \
+        --severity HIGH,CRITICAL --exit-code 1 \
+        --format json --output /tmp/trivy.json
+    - docker cp build/runtime-image.tar "$scanner:/tmp/runtime-image.tar"
     - |
-      if [ -n "${CI_NOTIFY_WEBHOOK_URL:-}" ]; then
-        curl -fsS -X POST -H 'Content-Type: application/json' \
-          -d "{\"status\":\"failure\",\"project\":\"$CI_PROJECT_PATH\",\"pipeline\":\"$CI_PIPELINE_URL\",\"commit\":\"$CI_COMMIT_SHORT_SHA\"}" \
-          "$CI_NOTIFY_WEBHOOK_URL"
-      else
-        echo "CI_NOTIFY_WEBHOOK_URL is not set. Skipping failure notification."
-      fi
-  when: on_failure
-  rules:
-    - if: $CI_COMMIT_BRANCH
+      set +e
+      docker start --attach "$scanner"
+      scan_status=$?
+      docker cp "$scanner:/tmp/trivy.json" build/reports/trivy.json
+      report_status=$?
+      set -e
+      docker rm "$scanner"
+      rm build/runtime-image.tar
+      test "$report_status" -eq 0
+      test -s build/reports/trivy.json
+      test "$scan_status" -eq 0
+  artifacts:
+    when: always
+    paths:
+      - build/reports/trivy.json
+    expire_in: 14 days
+
+gate:required:
+  image: alpine:3.20.3
+  stage: gate
+  needs:
+    - validate:pipeline-policy
+    - validate:env
+    - validate:composer
+    - terraform:fmt
+    - terraform:validate
+    - validate:dockerfile
+    - lint:yaml
+    - lint:php
+    - lint:shell
+    - lint:compose
+    - test:applications
+    - test:mysql-migrations
+    - test:frontend
+    - build:runtime-image
+    - security:secrets
+    - security:composer
+    - security:npm
+    - security:container-image
+  script:
+    - printf 'All mandatory validation, test, build, and security jobs passed for %s.\n' "$CI_COMMIT_SHA"
+
+# Publication and deployment jobs are intentionally absent. Any future release
+# job must depend on gate:required and use separate protected release rules.

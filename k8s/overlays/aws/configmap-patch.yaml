@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sami-config
+data:
+  APP_ENV: "production"
+  APP_DEBUG: "false"
+  APP_URL: "https://replace-with-approved-dns-name.invalid"
+  LOG_LEVEL: "info"
+  DB_HOST: "replace-with-terraform-rds-endpoint.invalid"
+  DB_PORT: "3306"
+  DB_DATABASE: "kaiangro_sami"
+  SESSION_DRIVER: "file"
+  FILESYSTEM_DRIVER: "local"
+  AWS_DEFAULT_REGION: "replace-with-terraform-aws-region"
+  AWS_BUCKET: "replace-with-terraform-assets-bucket"
+  LARAVELOPS_DEPLOYMENT_STATUS: "NOT_DEPLOYABLE_S3_SESSIONS_SECRETS_AND_IMAGE_UNVERIFIED"

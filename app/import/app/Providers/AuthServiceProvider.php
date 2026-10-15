@@ -25,6 +25,8 @@ class AuthServiceProvider extends ServiceProvider
     {
         $this->registerPolicies();
 
-        //
+        Gate::define('manage-cms', function (\App\User $user) {
+            return $user->is_admin === true;
+        });
     }
 }

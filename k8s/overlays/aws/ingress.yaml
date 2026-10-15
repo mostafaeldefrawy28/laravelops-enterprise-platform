@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sami-laravel-app
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:replace-region:000000000000:certificate/REPLACE_WITH_APPROVED_CERTIFICATE_ARN"
+    platform.laravelops/deployment-status: "NOT_DEPLOYABLE"
+spec:
+  ingressClassName: alb
+  rules:
+    - host: replace-with-approved-dns-name.invalid
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sami-laravel-app
+                port:
+                  name: http

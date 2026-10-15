@@ -17,6 +17,12 @@ Route::get('/health', function () {
     return response()->json(['status' => 'ok']);
 });
 
+Auth::routes([
+    'register' => false,
+    'reset' => false,
+    'verify' => false,
+]);
+
 Route::get('/', 'PageController@index');
 Route::get('v/{id}','PageController@showBlog');
 Route::get('blogs', 'PageController@blogs');
@@ -35,6 +41,7 @@ Route::get('albums', 'PageController@albums');
 Route::get('albums/{album}', 'PageController@album');
 
 // Panel resource routes with custom names to simplify route() calls.
+Route::middleware(['auth', 'can:manage-cms'])->group(function () {
 Route::resource('panel/blog', 'Panel\\BlogController', [
     'names' => [
         'index'   => 'blog.index',
@@ -132,6 +139,8 @@ Route::resource('panel/twitter', 'Panel\\TwitterController', [
 Route::get('panel/social', 'Panel\\SocialSettingsController@edit')->name('social.edit');
 Route::post('panel/social', 'Panel\\SocialSettingsController@update')->name('social.update');
 Route::resource('panel', 'Panel\\PanelController');
+});
+
 Route::get('lang/{lang}', 'LocaleController@Locale');
 
 // ----------------------------------------------------------------------

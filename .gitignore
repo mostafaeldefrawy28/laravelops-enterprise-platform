@@ -32,6 +32,8 @@ yarn-error.log
 k8s/secret.yaml
 k8s/*secret*.yaml
 !k8s/*secret*.example.yaml
+# Compromised local export: keep the local file outside Git.
+/kubeconfig-flat.yaml
 kubeconfig*.yaml
 
 # Terraform

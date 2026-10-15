@@ -1,508 +1,191 @@
 # LaravelOps Enterprise Platform
 
-## Overview
+An evidence-based modernization case study for a legacy Laravel 6 CMS. The repository demonstrates administrative authorization, reproducible local containers, fail-closed CI policy, Kubernetes overlays, and AWS infrastructure design while keeping unverified and production-blocking work explicit.
 
-LaravelOps Enterprise Platform is a DevOps-ready Laravel 6 application package for the Sami Website. The repository contains the Laravel application, a production Docker image, local Docker Compose environments, Kubernetes/Kustomize manifests, GitLab CI/CD automation, Argo CD deployment configuration, AWS Terraform infrastructure, and observability/operations documentation.
+## Executive summary
 
-The project is designed to support local development, container image builds, CI validation, Kubernetes deployments, GitOps sync through Argo CD, AWS infrastructure provisioning, monitoring, alerting, logging, and MySQL backup/restore workflows.
+The project started as a legacy CMS with weak administrative route protection, inconsistent local setup, and deployment assets that did not form a trustworthy release path. The implementation established explicit `is_admin` authorization, an isolated Docker Compose workflow, mandatory GitLab CI quality and security gates, and environment-specific Kubernetes overlays.
+
+The current application image was built from Git HEAD `b93a003af05e` plus dirty snapshot `a77bbe2d838a` and validated on the dedicated Minikube profile `laravelops-smoke`. Twenty migrations completed against isolated MySQL, both application and database Pods became Ready, the PVC bound successfully, and `/` plus `/health` returned HTTP 200 through the Service and NGINX Ingress.
+
+This is a local platform validation, not a production deployment. The AWS overlay is design-only, no GitLab pipeline has run for the current changes, the latest image has not run a fresh PHPUnit suite, known vulnerability findings remain, and credential rotation is unconfirmed.
+
+## Problem statement
+
+The modernization work addressed four practical risks:
+
+- Administrative CRUD routes needed authentication and an explicit administrator permission boundary.
+- Developers needed a repeatable local environment that could not target a production database accidentally.
+- CI security checks needed to block the required path instead of reporting findings without enforcement.
+- Kubernetes and Terraform assets needed clear local and AWS boundaries without implying that unverified cloud infrastructure was deployable.
 
 ## Architecture
 
-The application runs as a Laravel/PHP-FPM workload behind Nginx inside a single container image. For local development, Docker Compose runs the application with MySQL 8 and can optionally add LocalStack for S3/ECR-oriented smoke tests. For Kubernetes, Kustomize deploys the Laravel app, a MySQL StatefulSet, migration Job, Ingress, HPA, PDB, ServiceAccount, and optional backup CronJob. Terraform provisions AWS infrastructure intended for a production-style EKS deployment.
+```mermaid
+flowchart LR
+    Developer[Developer workstation]
+    GitLab[GitLab CI definition<br/>not executed for current changes]
 
-```text
-Developer / CI
-    |
-    | build, test, push image
-    v
-GitLab Container Registry / Amazon ECR
-    |
-    | image reference
-    v
-Kubernetes / EKS
-    |
-    +-- Ingress + TLS
-    |      |
-    |      v
-    |   Service: sami-laravel-app
-    |      |
-    |      v
-    |   Deployment: Laravel + Nginx + PHP-FPM
-    |
-    +-- Job: php artisan migrate --force
-    |
-    +-- MySQL
-    |      +-- Local/Kubernetes StatefulSet in repo manifests
-    |      +-- RDS MySQL when using Terraform AWS infrastructure
-    |
-    +-- Observability namespace
-           +-- Prometheus / Grafana / Alertmanager
-           +-- Loki / Promtail
-           +-- Blackbox exporter
-           +-- MySQL exporter
+    subgraph Compose[Docker Compose — locally verified]
+        ComposeApp[Laravel + NGINX + PHP-FPM]
+        ComposeDB[(MySQL 8)]
+        ComposeVolumes[(Persistent volumes)]
+        ComposeApp --> ComposeDB
+        ComposeDB --> ComposeVolumes
+    end
+
+    subgraph Minikube[Minikube laravelops-smoke — runtime verified]
+        Ingress[NGINX Ingress]
+        Service[Laravel Service]
+        Pod[Single Laravel Pod]
+        DBService[MySQL Service]
+        MySQL[MySQL StatefulSet]
+        PVC[(2 Gi PVC)]
+        Ingress --> Service --> Pod --> DBService --> MySQL --> PVC
+    end
+
+    subgraph AWS[AWS overlay — design only, NOT DEPLOYABLE]
+        Argo[Argo CD Application<br/>manual sync policy]
+        ALB[ALB Ingress placeholder]
+        EKS[EKS workload placeholder]
+        RDS[(RDS endpoint placeholder)]
+        ECR[ECR digest placeholder]
+        S3[S3 and IRSA references]
+        Argo --> ALB --> EKS --> RDS
+        ECR -. future image .-> EKS
+        S3 -. unverified integration .-> EKS
+    end
+
+    Developer --> Compose
+    Developer --> Minikube
+    Developer --> GitLab
+    GitLab -. future validated release .-> AWS
 ```
 
-### Deployment Flow
+The Kubernetes application remains at one replica because sessions use the file driver. Local uploads use ephemeral Pod storage. The AWS overlay intentionally retains placeholders for ECR, RDS, ALB, IAM, DNS, certificates, and secret delivery.
 
-```text
-commit
-  -> GitLab CI validate/lint/test
-  -> Docker image build
-  -> image tests and smoke check against /health
-  -> image push
-  -> manual deploy with Docker Compose, Kubernetes, or Argo CD
-```
+## Implemented controls
 
-## Tech Stack
+- Laravel session authentication plus a `manage-cms` gate backed by `users.is_admin`.
+- Authentication and authorization coverage for administrative CRUD operations in the main and import applications.
+- No public administrator registration path.
+- Pinned container base images and dependency lockfiles for the legacy compatibility baseline.
+- Non-root Laravel runtime behind NGINX and PHP-FPM.
+- Docker Compose bootstrap with generated local-only configuration, isolated MySQL, health checks, and persistent volumes.
+- GitLab CI validation for branches and merge requests with mandatory Composer, PHPUnit, frontend, Terraform, YAML, Docker, secret, dependency, and Trivy jobs.
+- A final `gate:required` job that depends on every mandatory validation and security job.
+- Kustomize base plus local and AWS overlays. Migration Jobs are manual examples and are not referenced by Kustomize or Argo CD.
+- Argo CD references the AWS overlay and does not enable automated synchronization.
 
-- PHP 8.0 runtime image
-- Laravel 6
-- Composer
-- Node.js/NPM and Laravel Mix
-- Nginx
-- PHP-FPM
-- Supervisor
-- MySQL 8.0
-- Docker
-- Docker Compose
-- Kubernetes
-- Kustomize
-- Helm
-- Argo CD
-- GitLab CI/CD
-- Terraform
-- AWS: VPC, EKS, ECR, RDS MySQL, S3, IAM, CloudWatch, Secrets Manager
-- LocalStack for local AWS-compatible smoke testing
-- Prometheus, Grafana, Alertmanager, kube-state-metrics, node-exporter
-- Loki and Promtail
-- Blackbox exporter
-- MySQL exporter
-- Nginx Ingress metrics
-- hadolint, yamllint, kubeconform, shellcheck, Trivy
+## Quickstart: Docker Compose
 
-## Repository Structure
-
-```text
-.
-├── app/                         Laravel application source code
-├── argo/                        Argo CD Application manifest
-├── docker/                      Container entrypoint, Nginx, and Supervisor config
-├── docs/                        Operational docs, runbooks, alerts, backup/restore
-├── k8s/                         Kubernetes Kustomize deployment manifests
-├── k8s/observability/           Prometheus rules, probes, dashboards, ServiceMonitors
-├── observability/               Helm values for monitoring and logging components
-├── scripts/                     Operational helper scripts
-├── terraform/                   AWS infrastructure as code
-├── docker-compose.yml           Local Laravel + MySQL stack
-├── docker-compose.localstack.yml LocalStack Compose overlay
-├── Dockerfile                   Production application image
-├── .gitlab-ci.yml               CI/CD pipeline
-├── .env.example                 Root Compose environment example
-├── k8s-deployment.yaml          Compatibility note pointing to k8s/
-├── kaiangro_sami.sql            MySQL seed dump for local Compose initialization
-└── README.md
-```
-
-## Application Components
-
-- Public website routes for home, blogs, content views, portfolio, news, albums, visits, and contact submission.
-- Admin panel routes for blogs, content, videos, troweqa, albums, photos, Instagram posts, Twitter posts, social settings, and contact messages.
-- `/health` endpoint used by Docker, Kubernetes, GitLab CI, and Blackbox exporter health checks.
-- MySQL schema migrations under `app/database/migrations/`.
-- Seed SQL dump at `kaiangro_sami.sql` for local bootstrap.
-
-## Prerequisites
-
-For local development:
-
-- Docker and Docker Compose
-- A valid Laravel `APP_KEY`
-
-For application development outside Docker:
-
-- PHP compatible with the Laravel requirements in `app/composer.json`
-- Composer
-- Node.js/NPM
-- MySQL
-
-For Kubernetes deployment:
-
-- `kubectl`
-- Kubernetes cluster with an ingress controller
-- Optional: cert-manager for the configured TLS issuer
-- Optional: Helm for observability components
-
-For AWS infrastructure:
-
-- Terraform `>= 1.10.0`
-- AWS CLI credentials with permissions for VPC, EKS, ECR, RDS, S3, IAM, CloudWatch, Secrets Manager, and related resources
-- Remote state S3 bucket for real AWS usage
-
-## Local Development
-
-Create a root environment file:
+Requirements: Docker Engine, Docker Compose v2, Bash, OpenSSL, and curl. PHP, Composer, Node, MySQL, and application dependencies run inside containers.
 
 ```bash
-cp .env.example .env
+./scripts/local-up.sh
 ```
 
-Set at least these values in `.env`:
+The script creates an ignored mode-600 `.env.local`, builds the application, starts the explicit Compose project `laravelops-local`, verifies the database identity, runs migrations only against the isolated development database, and checks `/health`.
 
-```text
-APP_KEY=TODO
-DB_PASSWORD=TODO
-MYSQL_ROOT_PASSWORD=TODO
-```
-
-Start the local stack:
+Open `http://127.0.0.1:8081`. Reuse the existing image and volumes with:
 
 ```bash
-docker compose up --build
+./scripts/local-up.sh --no-build
 ```
 
-Open the application:
-
-```text
-http://localhost:8081
-```
-
-The MySQL container creates the `kaiangro_sami` database and imports `kaiangro_sami.sql` on first startup. To reset the local database and re-import the dump:
+Inspect or stop the stack without deleting data:
 
 ```bash
-docker compose down -v
-docker compose up --build
+docker compose -p laravelops-local --env-file .env.local -f docker-compose.yml ps
+docker compose -p laravelops-local --env-file .env.local -f docker-compose.yml stop
 ```
 
-Run migrations after the stack is healthy:
+Do not use `docker compose down -v` when local data must be preserved.
+
+## Kubernetes validation
+
+Render validation is non-mutating:
 
 ```bash
-docker compose exec app php artisan migrate --force
+kubectl kustomize k8s/overlays/local >/dev/null
+kubectl kustomize k8s/overlays/aws >/dev/null
 ```
 
-Check the health endpoint:
+The local overlay was runtime-tested only with the dedicated context `laravelops-smoke` and an isolated kubeconfig. The tested image tag is recorded in `k8s/overlays/local/kustomization.yaml`. The test used a local-only Secret created outside Git and manually executed migrations after proving the target schema was empty.
+
+The AWS overlay must not be applied. Its blockers are documented in [the Kubernetes guide](k8s/README.md) and [the runtime validation backlog](docs/runtime-validation-backlog.md).
+
+## Validation record
+
+| Area | Evidence | Status |
+| --- | --- | --- |
+| Main Laravel tests | 22 tests, 985 assertions on isolated SQLite | Passed in an earlier 2026-10-15 run |
+| Import application tests | 17 tests, 408 assertions on isolated SQLite | Passed in an earlier 2026-10-15 run |
+| Combined PHPUnit evidence | 39 tests, 1,393 assertions | Earlier run; not rerun with the latest image |
+| Current Docker image | HEAD `b93a003af05e` + dirty snapshot `a77bbe2d838a` | Built successfully |
+| Current Composer lock | Includes `symfony/mime` 5.4.52 and `symfony/polyfill-intl-idn` 1.38.1 | Verified inside the current image |
+| Local Kubernetes database | 20/20 migrations; Laravel `SELECT 1` succeeded | Verified on isolated MySQL |
+| Local Kubernetes resources | Laravel/MySQL Ready, PVC Bound, Service endpoints Ready | Verified on `laravelops-smoke` |
+| HTTP smoke tests | `/` and `/health` returned 200 through Service and Ingress | Verified with the current image |
+| Kustomize | Local and AWS overlays render | Static validation; AWS remains design-only |
+| GitLab CI | Fail-closed jobs and dependency graph are defined | No real GitLab pipeline executed |
+| Security findings | Composer, NPM, and Trivy findings remain | Release blocker |
+
+Detailed evidence is mapped in [docs/evidence-matrix.md](docs/evidence-matrix.md).
+
+## CI policy
+
+`.gitlab-ci.yml` defines six stages: `validate`, `lint`, `test`, `build`, `security`, and `gate`. The pipeline accepts merge request and branch validation and suppresses duplicate branch pipelines when a merge request is open.
+
+The final `gate:required` job needs every mandatory validation, test, build, and security job. Composer and NPM audits and Trivy HIGH/CRITICAL detection are fail-closed. Publication and deployment jobs are deliberately absent.
+
+Local policy checks are available at:
 
 ```bash
-curl -fsS http://localhost:8081/health
+scripts/ci/verify-pipeline.sh .gitlab-ci.yml
+scripts/ci/test-required-gates.sh
 ```
 
-## LocalStack Mode
-
-Use `docker-compose.localstack.yml` when you need a local AWS-compatible S3/ECR smoke-test environment.
-
-```bash
-LOCALSTACK_AUTH_TOKEN='TODO' \
-APP_KEY='TODO' \
-DB_PASSWORD='TODO' \
-MYSQL_ROOT_PASSWORD='TODO' \
-docker compose -f docker-compose.yml -f docker-compose.localstack.yml up -d localstack
-```
-
-Then follow the LocalStack workflow in `terraform/README.md` to create local emulated resources and connect Laravel to the LocalStack S3 endpoint.
-
-## Docker Image
-
-The production image is built from `php:8.0-fpm` and includes:
-
-- Composer dependencies installed from `app/composer.json` and `app/composer.lock`
-- Laravel application source
-- Nginx listening on port `8080`
-- PHP-FPM
-- Supervisor process management
-- Non-root runtime user `www-data`
-- `/health` Docker health check
-
-Build locally:
-
-```bash
-docker build -t sami-laravel-app:local .
-```
-
-Use Docker Compose for a complete local runtime with MySQL. The standalone image expects the same Laravel runtime environment values supplied by Compose, Kubernetes, or CI/CD.
-
-## Kubernetes Deployment
-
-Kubernetes manifests live in `k8s/` and are deployed with Kustomize:
-
-```bash
-kubectl apply -k k8s
-```
-
-The Kustomize bundle includes:
-
-- Namespace: `sami-website`
-- ServiceAccount: `sami-laravel-app`
-- ConfigMap: `sami-config`
-- Secret example: `k8s/secret.example.yaml`
-- Laravel Deployment and Service
-- MySQL StatefulSet and Service
-- Migration Job running `php artisan migrate --force`
-- TLS Ingress for `samijarallah.com`
-- HorizontalPodAutoscaler
-- PodDisruptionBudget
-- Suspended MySQL backup CronJob
-
-Before deploying to a real cluster, update:
-
-- `k8s/configmap.yaml`: `APP_URL`, database values, backup values as needed
-- `k8s/ingress.yaml`: host, ingress class, and cert-manager issuer
-- `k8s/kustomization.yaml`: image tag or image replacement strategy
-- `argo/application.yaml`: repository URL and target revision if using Argo CD
-
-Create runtime secrets outside Git:
-
-```bash
-kubectl create namespace sami-website --dry-run=client -o yaml | kubectl apply -f -
-
-kubectl -n sami-website create secret generic sami-secret \
-  --from-literal=APP_KEY='TODO' \
-  --from-literal=DB_USERNAME='laravel' \
-  --from-literal=DB_PASSWORD='TODO' \
-  --from-literal=MYSQL_ROOT_PASSWORD='TODO'
-```
-
-Update the deployed image:
-
-```bash
-kubectl -n sami-website set image deployment/sami-laravel-app app=TODO_IMAGE
-```
-
-Check rollout status:
-
-```bash
-kubectl -n sami-website rollout status deployment/sami-laravel-app
-kubectl -n sami-website get pods,svc,ingress
-```
-
-## Argo CD
-
-The Argo CD application is defined in `argo/application.yaml` and syncs the `k8s/` path into the `sami-website` namespace.
-
-Review these values before applying:
-
-```text
-repoURL: TODO if this repository is not https://gitlab.com/defo14/sami-website.git
-targetRevision: TODO if the deployment branch is not main
-```
-
-Apply the application:
-
-```bash
-kubectl apply -f argo/application.yaml
-```
-
-The GitLab pipeline can also update the Argo CD application image and trigger a sync when the required Argo CD variables are configured.
-
-## Terraform Infrastructure
-
-Terraform configuration in `terraform/` provisions AWS infrastructure for running this application on EKS.
-
-Main resources:
-
-- VPC with public and private subnets across multiple Availability Zones
-- Internet Gateway and optional NAT Gateway
-- EKS cluster, managed node group, managed add-ons, and OIDC provider
-- IAM roles for EKS, nodes, AWS Load Balancer Controller, and the Laravel service account
-- ECR repository with image scanning and lifecycle policy
-- RDS MySQL instance in private subnets with generated credentials stored in AWS Secrets Manager
-- Private encrypted S3 bucket for Laravel assets/uploads
-- Helm release for AWS Load Balancer Controller
-
-Basic real AWS workflow:
-
-```bash
-cd terraform
-cp terraform.tfvars.example terraform.tfvars
-cp backend.s3.tf.example backend.tf
-cp backend.hcl.example backend.hcl
-```
-
-Edit `terraform.tfvars` and `backend.hcl`, then run:
-
-```bash
-terraform init -backend-config=backend.hcl
-terraform fmt -recursive
-terraform validate
-terraform plan -out=tfplan
-terraform apply tfplan
-```
-
-See `terraform/README.md` for complete AWS, remote state, LocalStack, image push, and post-apply instructions.
-
-## CI/CD
-
-GitLab CI/CD is defined in `.gitlab-ci.yml`.
-
-Pipeline stages:
-
-- `validate`: environment examples, Composer metadata, Dockerfile lint
-- `lint`: YAML, PHP syntax, shell scripts, Docker Compose render, Kubernetes Kustomize render, Helm values, kubeconform schema validation
-- `test`: PHPUnit, MySQL migrations, seeded database migration test, frontend production build
-- `build`: Docker image build and push
-- `image-test`: PHPUnit and `/health` smoke test against the built image
-- `security`: secret pattern checks, Composer audit, NPM audit, Trivy container scan
-- `package`: image metadata artifact
-- `deploy`: manual Docker Compose, Kubernetes, or Argo CD deployment
-- `notify`: optional webhook notification
-
-Important CI variables:
-
-```text
-CI_APP_KEY                         Optional app key for image tests
-LOCAL_COMPOSE_APP_KEY              Required for deploy:local-compose
-LOCAL_COMPOSE_DB_PASSWORD          Required for deploy:local-compose
-LOCAL_COMPOSE_MYSQL_ROOT_PASSWORD  Required for deploy:local-compose
-DEPLOY_KUBERNETES_ENABLED=true     Enables manual Kubernetes deploy job
-KUBECONFIG or KUBECONFIG_B64        Kubernetes credentials for direct deploy
-KUBE_CONTEXT                       Optional GitLab Kubernetes agent context
-ARGOCD_SERVER                      Required for deploy:argocd
-ARGOCD_USERNAME                    Required for deploy:argocd
-ARGOCD_PASSWORD                    Required for deploy:argocd
-CI_NOTIFY_WEBHOOK_URL              Optional success/failure notification webhook
-```
-
-The direct Kubernetes deploy job expects a pre-created `sami-secret` in the `sami-website` namespace and creates/updates the GitLab registry image pull secret during deployment.
-
-## Observability
-
-Observability assets are split between Helm values in `observability/` and app-specific Kubernetes resources in `k8s/observability/`.
-
-Included components:
-
-- Prometheus, Grafana, Alertmanager
-- kube-state-metrics and node-exporter
-- Loki and Promtail
-- Blackbox exporter probes for `/health`
-- MySQL exporter
-- Nginx ingress ServiceMonitor
-- Grafana Loki dashboard ConfigMap
-- Prometheus alert rules for availability, TLS expiry, 5xx rate, latency, pod restarts, CPU, memory, MySQL, and storage/PVC health
-
-Recommended install:
-
-```bash
-GRAFANA_ADMIN_PASSWORD='TODO' \
-MYSQL_EXPORTER_PASSWORD='TODO' \
-sh scripts/deploy-observability.sh
-```
-
-Read the detailed docs:
-
-- `docs/observability.md`
-- `docs/alerts.md`
-- `docs/runbooks.md`
-
-## Backup And Restore
-
-The MySQL backup CronJob is defined in `k8s/mysql-backup.yaml` and is intentionally created with `suspend: true` until an S3-compatible destination is configured.
-
-Configure these values in `k8s/configmap.yaml`:
-
-```text
-BACKUP_S3_BUCKET=TODO
-BACKUP_S3_PREFIX=mysql/sami-website
-BACKUP_S3_ENDPOINT=TODO optional
-BACKUP_RETENTION_DAYS=14
-```
-
-Create backup credentials outside Git:
-
-```bash
-kubectl -n sami-website create secret generic sami-backup-s3 \
-  --from-literal=AWS_ACCESS_KEY_ID='TODO' \
-  --from-literal=AWS_SECRET_ACCESS_KEY='TODO' \
-  --from-literal=AWS_DEFAULT_REGION='TODO'
-```
-
-Enable the CronJob:
-
-```bash
-kubectl -n sami-website patch cronjob sami-mysql-backup -p '{"spec":{"suspend":false}}'
-```
-
-See `docs/backup-restore.md` for manual backup, restore, and restore-test procedures.
-
-## Security Notes
-
-- Do not commit `.env` files, kubeconfigs, database passwords, Laravel keys, cloud credentials, or webhook URLs.
-- Use Kubernetes Secrets, External Secrets, Sealed Secrets, or your platform secret manager for runtime secrets.
-- The Laravel container runs as `www-data` and listens on port `8080`.
-- Kubernetes app pods run as non-root, disable service account token automount, use `RuntimeDefault` seccomp, and drop Linux capabilities.
-- The GitLab pipeline includes secret scanning logic and security scans, but these checks do not replace formal security review.
-- Restrict `eks_public_access_cidrs` before using the Terraform EKS configuration in a real environment.
-
-## Common Commands
-
-Render Kubernetes manifests:
-
-```bash
-kubectl kustomize k8s
-```
-
-Render observability manifests:
-
-```bash
-kubectl kustomize k8s/observability
-```
-
-Run Laravel tests locally in the app directory:
-
-```bash
-cd app
-composer install
-vendor/bin/phpunit
-```
-
-Build frontend assets:
-
-```bash
-cd app
-npm install --legacy-peer-deps
-npm run production
-```
-
-Follow application logs in Kubernetes:
-
-```bash
-kubectl -n sami-website logs deploy/sami-laravel-app -f
-```
-
-Run the migration Job again:
-
-```bash
-kubectl -n sami-website delete job sami-laravel-migrate --ignore-not-found
-kubectl apply -k k8s
-```
-
-## Troubleshooting
-
-Start with the runbooks:
-
-```text
-docs/runbooks.md
-docs/observability.md
-docs/alerts.md
-docs/backup-restore.md
-```
-
-Useful first checks:
-
-```bash
-kubectl -n sami-website get pods,svc,ingress
-kubectl -n sami-website describe deploy sami-laravel-app
-kubectl -n sami-website logs deploy/sami-laravel-app --tail=200
-kubectl -n sami-website rollout status deploy/sami-laravel-app
-```
-
-If the app reports a missing Laravel key, generate one and update the runtime secret:
-
-```bash
-php artisan key:generate --show
-```
-
-## TODO
-
-- TODO: Confirm the production Git repository URL in `argo/application.yaml`.
-- TODO: Confirm the production image registry strategy: GitLab Container Registry, ECR, or both.
-- TODO: Confirm whether production Kubernetes should use in-cluster MySQL StatefulSet or Terraform-managed RDS MySQL.
-- TODO: Confirm production domain, TLS issuer, and ingress controller settings before go-live.
-- TODO: Configure real Alertmanager receivers for Slack, email, webhook, or another incident channel.
+Local checks are not evidence of GitLab Runner execution.
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| `app/` | Main Laravel application, import application, tests, migrations, and lockfiles |
+| `docker/`, `Dockerfile` | NGINX, Supervisor, entrypoint, and multi-stage image |
+| `docker-compose.yml`, `scripts/local-up.sh` | Isolated local bootstrap |
+| `.gitlab-ci.yml`, `scripts/ci/` | Fail-closed pipeline and policy regression checks |
+| `k8s/base/` | Shared application resources |
+| `k8s/overlays/local/` | Runtime-validated Minikube overlay with MySQL and NGINX Ingress |
+| `k8s/overlays/aws/` | Design-only EKS/RDS/ECR/ALB integration placeholders |
+| `k8s/jobs/` | Manual migration template excluded from automated sync |
+| `argo/` | Argo CD Application targeting the AWS overlay |
+| `terraform/` | Static AWS infrastructure design; no apply evidence |
+| `observability/`, `k8s/observability/` | Monitoring configuration not runtime-validated here |
+| `docs/` | Reports, runbooks, case study, evidence, and blockers |
+
+## Limitations and release blockers
+
+- Laravel 6, PHP 8.0, Node 16, and the Debian snapshot are legacy or unsupported components.
+- Known Composer, NPM, and container findings have not been fully remediated. The last recorded Trivy result was 1,717 HIGH and 58 CRITICAL findings; it was not rerun for the latest image.
+- The latest runtime image does not contain PHPUnit development dependencies, and the cached testing image has an older `composer.lock`.
+- The import application's independent dependency installation remains unverified.
+- No current GitLab pipeline, AWS deployment, Terraform plan/apply, Argo CD sync, production migration, or production smoke test has occurred.
+- AWS secret delivery, immutable ECR image publication, RDS wiring, ALB/DNS/TLS, shared sessions, and persistent uploads are not implemented and verified end to end.
+- Revocation of the previously exposed GitLab token and rotation of the old kubeconfig client credential remain unconfirmed.
+
+See [docs/runtime-validation-backlog.md](docs/runtime-validation-backlog.md) for explicit exit criteria.
+
+## Portfolio documentation
+
+- [Portfolio case study](docs/portfolio-case-study.md)
+- [Evidence matrix](docs/evidence-matrix.md)
+- [Runtime validation backlog](docs/runtime-validation-backlog.md)
+- [Admin authorization report](docs/P0-admin-authorization-report.md)
+- [Local bootstrap report](docs/local-bootstrap-report.md)
+- [Kubernetes and GitOps guide](k8s/README.md)
+
+## Safety boundary
+
+This repository records local validation and infrastructure design. It does not demonstrate production readiness. Never commit environment files, kubeconfigs, tokens, Laravel keys, database credentials, cloud credentials, or generated Kubernetes Secrets.
