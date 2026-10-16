@@ -22,7 +22,7 @@ The local overlay was validated on the dedicated Minikube profile and context `l
 
 1. The Minikube default StorageClass and nginx ingress add-on.
 2. The MySQL image referenced by the pinned digest.
-3. The current-source application image `laravelops:local-b93a003af05e-dirty-a77bbe2d838a`, loaded locally without an application-registry pull.
+3. The Laravel 12/Alpine application image `laravelops:local-7d1c6a067cbc-dirty-539d0746c20b`, loaded locally without an application-registry pull.
 4. A disposable `sami-secret` created outside Git with `APP_KEY`, `DB_USERNAME`, `DB_PASSWORD`, and `MYSQL_ROOT_PASSWORD`. `secret.example.yaml` documents names only.
 5. Manual migrations after proving that the isolated MySQL schema contained zero tables.
 

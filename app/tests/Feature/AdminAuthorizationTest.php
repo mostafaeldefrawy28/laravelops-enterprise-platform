@@ -7,6 +7,7 @@ use App\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 use Tests\Support\EnforceCsrfToken;
 
@@ -51,7 +52,7 @@ class AdminAuthorizationTest extends TestCase
 
     public function testAuthenticatedNonAdminCannotAccessAnyAdminEndpoint()
     {
-        $user = factory(User::class)->create();
+        $user = User::factory()->create();
         $this->actingAs($user);
 
         foreach ($this->adminEndpoints() as [$method, $uri]) {
@@ -101,10 +102,10 @@ class AdminAuthorizationTest extends TestCase
         $this->assertFalse(User::findOrFail($id)->is_admin);
     }
 
-    /** @dataProvider loginRoles */
+    #[DataProvider('loginRoles')]
     public function testExistingSessionLoginEnforcesAdminAuthorization($admin, $status)
     {
-        $user = factory(User::class)->create([
+        $user = User::factory()->create([
             'password' => Hash::make('isolated-test-password'),
         ]);
         $user->is_admin = $admin;
@@ -121,7 +122,7 @@ class AdminAuthorizationTest extends TestCase
         $this->get('/panel')->assertStatus($status);
     }
 
-    public function loginRoles()
+    public static function loginRoles(): array
     {
         return ['member' => [false, 403], 'administrator' => [true, 200]];
     }
@@ -140,7 +141,7 @@ class AdminAuthorizationTest extends TestCase
 
     public function testEveryAdminWriteRejectsMissingOrInvalidCsrfTokens()
     {
-        $user = factory(User::class)->create();
+        $user = User::factory()->create();
         $user->is_admin = true;
         $user->save();
         $this->actingAs($user);
@@ -161,7 +162,7 @@ class AdminAuthorizationTest extends TestCase
 
     public function testValidCsrfTokenAllowsSessionLogout()
     {
-        $this->actingAs(factory(User::class)->create());
+        $this->actingAs(User::factory()->create());
         $this->app->bind(VerifyCsrfToken::class, EnforceCsrfToken::class);
 
         $this->withSession(['_token' => 'session-csrf-token'])

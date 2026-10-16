@@ -1,45 +1,30 @@
-# Node 16.20.2 / npm 8.19.4, pinned to the verified image digest.
-FROM node:16-bullseye@sha256:cd59a61258b82b86c1ff0ead50c8a689f6c3483c5ed21036e11ee741add419eb AS frontend
+# Node 22.23.3 / npm 10.9.9, pinned to the verified image digest.
+FROM node:22.23.3-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392 AS frontend
 
 WORKDIR /build
 
 COPY app/package.json app/package-lock.json ./
-RUN npm ci --legacy-peer-deps --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 
 COPY app/resources/ ./resources/
-COPY app/webpack.mix.js ./
 RUN npm run production
 
-# PHP 8.0.30: the compatibility baseline for this Laravel 6 application.
-FROM php:8.0-fpm@sha256:b07b8df17506cdb370945d942c5f12356af2d078005ded8b195f7e17129de9d1 AS application
+# PHP 8.3.35 on Alpine 3.23, pinned to the verified image digest.
+FROM php:8.3.35-fpm-alpine3.23@sha256:1ea39a587abe12a0ef4b02c3b2d26e718780dde34de2a7f296fb599cdb845597 AS php-extensions
 
-ARG APP_ENV=production
+# Compile extensions outside the runtime image so compilers, headers, and
+# development libraries are not shipped in production.
+# hadolint ignore=DL3018,SC2086
+RUN apk add --no-cache --virtual .php-build-deps $PHPIZE_DEPS oniguruma-dev libpng-dev \
+    && docker-php-ext-install bcmath exif gd mbstring pcntl pdo_mysql
 
-ENV APP_ENV=${APP_ENV} \
-    COMPOSER_ALLOW_SUPERUSER=1 \
+FROM php-extensions AS composer-production
+
+ENV COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/tmp/composer
 
-# PHP 8.0 is frozen on Debian's 2023 snapshot. This keeps the legacy Laravel 6
-# baseline reproducible until the framework is upgraded to a supported release.
-# hadolint ignore=DL3008
-RUN sed -i \
-        -e 's|^deb http://deb.debian.org|# &|' \
-        -e 's|^# deb http://snapshot.debian.org|deb [check-valid-until=no] http://snapshot.debian.org|' \
-        /etc/apt/sources.list \
-    && apt-get -o Acquire::Check-Valid-Until=false update \
-    && apt-get install -y --no-install-recommends \
-    curl \
-    git \
-    libonig-dev \
-    libpng-dev \
-    libxml2-dev \
-    nginx \
-    supervisor \
-    unzip \
-    zip \
-    && docker-php-ext-install bcmath exif gd mbstring pcntl pdo_mysql \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+# hadolint ignore=DL3018
+RUN apk add --no-cache git unzip
 
 # Composer 2.7.9, pinned independently of the PHP runtime.
 COPY --from=composer:2.7@sha256:cb3483dc851665462a66c59982577dfbbde0ae2059e8b5550c2f49f44b8c333e /usr/bin/composer /usr/bin/composer
@@ -50,17 +35,44 @@ COPY app/composer.json app/composer.lock ./
 RUN composer install --no-dev --prefer-dist --no-interaction --no-progress --no-scripts --no-autoloader
 
 COPY app/ ./
-COPY --from=frontend /build/public/css/app.css ./public/css/app.css
-COPY --from=frontend /build/public/js/app.js ./public/js/app.js
-COPY --from=frontend /build/public/mix-manifest.json ./public/mix-manifest.json
+RUN mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
+    && composer dump-autoload --no-dev --optimize
+
+FROM composer-production AS composer-testing
+
+RUN composer install --prefer-dist --no-interaction --no-progress --no-scripts \
+    && composer dump-autoload --optimize
+
+FROM php:8.3.35-fpm-alpine3.23@sha256:1ea39a587abe12a0ef4b02c3b2d26e718780dde34de2a7f296fb599cdb845597 AS application
+
+ARG APP_ENV=production
+
+ENV APP_ENV=${APP_ENV}
+
+# nginx serves static assets and forwards PHP to local FPM. PHP build
+# dependencies stay in the earlier stages.
+# hadolint ignore=DL3018
+RUN deluser www-data \
+    && addgroup -S -g 33 www-data \
+    && adduser -S -D -H -u 33 -G www-data -s /sbin/nologin www-data \
+    && apk upgrade --no-cache \
+    && apk add --no-cache libpng nginx
+
+COPY --from=php-extensions /usr/local/lib/php/extensions/ /usr/local/lib/php/extensions/
+COPY --from=php-extensions /usr/local/etc/php/conf.d/ /usr/local/etc/php/conf.d/
+
+WORKDIR /var/www
+
+COPY --from=composer-production --chown=www-data:www-data /var/www/ ./
+COPY --from=frontend --chown=www-data:www-data /build/public/css/app.css ./public/css/app.css
+COPY --from=frontend --chown=www-data:www-data /build/public/js/app.js ./public/js/app.js
+COPY --from=frontend --chown=www-data:www-data /build/public/mix-manifest.json ./public/mix-manifest.json
 COPY docker/nginx.conf /etc/nginx/nginx.conf
-COPY docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
-RUN mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /tmp/composer /tmp/nginx \
-    && composer dump-autoload --no-dev --optimize \
+RUN mkdir -p /tmp/nginx \
     && ln -s ../storage/app/public public/storage \
-    && chown -R www-data:www-data /var/www /tmp/composer /tmp/nginx /var/lib/nginx /var/log/nginx \
+    && chown -R www-data:www-data /tmp/nginx /var/lib/nginx /var/log/nginx \
     && chmod -R ug+rw storage bootstrap/cache \
     && sed -i 's/^user = /; user = /; s/^group = /; group = /' /usr/local/etc/php-fpm.d/www.conf \
     && chmod +x /usr/local/bin/entrypoint.sh
@@ -70,14 +82,18 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/supervisord.conf"]
+CMD ["serve"]
 
 # Optional test image; the default final image keeps production dependencies.
 FROM application AS testing
 HEALTHCHECK NONE
 USER root
-RUN composer install --prefer-dist --no-interaction --no-progress --no-scripts \
-    && chown -R www-data:www-data vendor
+# The test-only image installs Composer tooling so the independent import
+# application can resolve its own checked-in lock file during CI.
+# hadolint ignore=DL3018
+RUN apk add --no-cache git unzip
+COPY --from=composer:2.7@sha256:cb3483dc851665462a66c59982577dfbbde0ae2059e8b5550c2f49f44b8c333e /usr/bin/composer /usr/bin/composer
+COPY --from=composer-testing --chown=www-data:www-data /var/www/vendor/ ./vendor/
 USER www-data
 ENTRYPOINT ["php", "vendor/bin/phpunit"]
 CMD []

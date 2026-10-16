@@ -11,4 +11,4 @@ patches:
 images:
   - name: registry.invalid/laravelops-enterprise-platform
     newName: laravelops
-    newTag: local-b93a003af05e-dirty-a77bbe2d838a
+    newTag: local-7d1c6a067cbc-dirty-539d0746c20b

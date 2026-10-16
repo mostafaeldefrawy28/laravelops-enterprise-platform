@@ -147,7 +147,7 @@ lint:yaml:
       '
 
 lint:php:
-  image: php:8.0.30-cli-alpine3.16
+  image: php:8.3.35-fpm-alpine3.23@sha256:1ea39a587abe12a0ef4b02c3b2d26e718780dde34de2a7f296fb599cdb845597
   stage: lint
   script:
     - find app -path '*/vendor' -prune -o -path '*/node_modules' -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
@@ -195,7 +195,7 @@ test:applications:
         -e DB_CONNECTION=sqlite \
         -e DB_DATABASE=:memory: \
         "$CI_TEST_IMAGE" -lc \
-        'cp -a /var/www/vendor /tmp/import/vendor && cd /tmp/import && php vendor/bin/phpunit --colors=never --log-junit /tmp/phpunit-import.xml'
+        'cd /tmp/import && composer install --prefer-dist --no-interaction --no-progress --no-plugins --no-scripts && composer dump-autoload --optimize && php vendor/bin/phpunit --colors=never --log-junit /tmp/phpunit-import.xml'
       docker cp app/import/. "$import_container:/tmp/import"
       set +e
       docker start --attach "$import_container"
@@ -261,10 +261,10 @@ test:mysql-migrations:
       test "$migration_status" -eq 0
 
 test:frontend:
-  image: node:16.20.2-bullseye
+  image: node:22.23.3-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392
   stage: test
   script:
-    - npm --prefix app ci --legacy-peer-deps --no-audit --no-fund
+    - npm --prefix app ci --no-audit --no-fund
     - npm --prefix app run production
   artifacts:
     paths:
@@ -369,7 +369,7 @@ security:composer:
     expire_in: 14 days
 
 security:npm:
-  image: node:16.20.2-bullseye
+  image: node:22.23.3-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392
   stage: security
   script:
     - mkdir -p build/reports
@@ -398,7 +398,7 @@ security:container-image:
     - docker save --output build/runtime-image.tar "$CI_RUNTIME_IMAGE"
     - scanner="trivy-$CI_JOB_ID"
     - |
-      docker create --name "$scanner" aquasec/trivy:0.56.2@sha256:26245f364b6f5d223003dc344ec1eb5eb8439052bfecb31d79aeba0c74344b3a \
+      docker create --name "$scanner" aquasec/trivy:0.76.0@sha256:2416d1f74045b57274df1a340eee6b510cacd73c66a6ccb8da092b117eb7d222 \
         image --input /tmp/runtime-image.tar --no-progress \
         --severity HIGH,CRITICAL --exit-code 1 \
         --format json --output /tmp/trivy.json

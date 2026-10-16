@@ -1,14 +1,14 @@
 # LaravelOps Enterprise Platform
 
-An evidence-based modernization case study for a legacy Laravel 6 CMS. The repository demonstrates administrative authorization, reproducible local containers, fail-closed CI policy, Kubernetes overlays, and AWS infrastructure design while keeping unverified and production-blocking work explicit.
+An evidence-based modernization case study that moves a legacy Laravel 6 CMS to Laravel 12, PHP 8.3, Node 22, and an Alpine 3.23 runtime. The repository demonstrates administrative authorization, reproducible local containers, fail-closed CI policy, Kubernetes overlays, and AWS infrastructure design while keeping unverified and production-blocking work explicit.
 
 ## Executive summary
 
 The project started as a legacy CMS with weak administrative route protection, inconsistent local setup, and deployment assets that did not form a trustworthy release path. The implementation established explicit `is_admin` authorization, an isolated Docker Compose workflow, mandatory GitLab CI quality and security gates, and environment-specific Kubernetes overlays.
 
-The current application image was built from Git HEAD `b93a003af05e` plus dirty snapshot `a77bbe2d838a` and validated on the dedicated Minikube profile `laravelops-smoke`. Twenty migrations completed against isolated MySQL, both application and database Pods became Ready, the PVC bound successfully, and `/` plus `/health` returned HTTP 200 through the Service and NGINX Ingress.
+The upgraded Laravel 12/Alpine image was loaded into the dedicated Minikube environment as `laravelops:local-7d1c6a067cbc-dirty-539d0746c20b`. The application and database Pods became Ready, the existing PVC remained Bound, all 20 migrations reported `Ran` without being re-executed, and `/` plus `/health` returned HTTP 200 through both the Service and NGINX Ingress. The same release candidate passed 39 PHPUnit tests with 1,393 assertions and repeated the 20 migrations against disposable MySQL outside Kubernetes.
 
-This is a local platform validation, not a production deployment. The AWS overlay is design-only, and GitLab pipeline `#2952606200` for commit `a66eda8c` was rejected during configuration validation before any job ran because one cache key referenced three files. The cache is now split by package manager, but the corrected configuration has not been rerun. The latest image has not run a fresh PHPUnit suite, known vulnerability findings remain, and credential rotation is unconfirmed.
+This is local validation, not a production deployment. The AWS overlay is design-only. GitLab accepted the corrected cache configuration and later jobs exposed YAML, Composer, and container findings; all subsequent remediation in this working tree is locally validated only. No GitLab pipeline has run this final state, and credential rotation is unconfirmed.
 
 ## Problem statement
 
@@ -24,7 +24,7 @@ The modernization work addressed four practical risks:
 ```mermaid
 flowchart LR
     Developer[Developer workstation]
-    GitLab[GitLab CI definition<br/>first attempt rejected before jobs;<br/>corrected config not rerun]
+    GitLab[GitLab CI definition<br/>server execution reached security jobs;<br/>final remediation not rerun]
 
     subgraph Compose[Docker Compose — locally verified]
         ComposeApp[Laravel + NGINX + PHP-FPM]
@@ -69,7 +69,8 @@ The Kubernetes application remains at one replica because sessions use the file 
 - Laravel session authentication plus a `manage-cms` gate backed by `users.is_admin`.
 - Authentication and authorization coverage for administrative CRUD operations in the main and import applications.
 - No public administrator registration path.
-- Pinned container base images and dependency lockfiles for the legacy compatibility baseline.
+- Laravel 12.70 on PHP 8.3.35, PHPUnit 11.5, Node 22.23.3, and an Alpine 3.23 runtime.
+- Pinned container base images and dependency lockfiles; build-only packages stay outside the runtime image.
 - Non-root Laravel runtime behind NGINX and PHP-FPM.
 - Docker Compose bootstrap with generated local-only configuration, isolated MySQL, health checks, and persistent volumes.
 - GitLab CI validation for branches and merge requests with mandatory Composer, PHPUnit, frontend, Terraform, YAML, Docker, secret, dependency, and Trivy jobs.
@@ -119,17 +120,19 @@ The AWS overlay must not be applied. Its blockers are documented in [the Kuberne
 
 | Area | Evidence | Status |
 | --- | --- | --- |
-| Main Laravel tests | 22 tests, 985 assertions on isolated SQLite | Passed in an earlier 2026-10-15 run |
-| Import application tests | 17 tests, 408 assertions on isolated SQLite | Passed in an earlier 2026-10-15 run |
-| Combined PHPUnit evidence | 39 tests, 1,393 assertions | Earlier run; not rerun with the latest image |
-| Current Docker image | HEAD `b93a003af05e` + dirty snapshot `a77bbe2d838a` | Built successfully |
-| Current Composer lock | Includes `symfony/mime` 5.4.52 and `symfony/polyfill-intl-idn` 1.38.1 | Verified inside the current image |
-| Local Kubernetes database | 20/20 migrations; Laravel `SELECT 1` succeeded | Verified on isolated MySQL |
-| Local Kubernetes resources | Laravel/MySQL Ready, PVC Bound, Service endpoints Ready | Verified on `laravelops-smoke` |
-| HTTP smoke tests | `/` and `/health` returned 200 through Service and Ingress | Verified with the current image |
+| Main Laravel tests | 22 tests, 985 assertions on isolated SQLite | Passed on PHP 8.3.35/Laravel 12.70 on 2026-10-16 |
+| Import application tests | 17 tests, 408 assertions using its independent lockfile | Passed on PHP 8.3.35/Laravel 12.70 on 2026-10-16 |
+| Combined PHPUnit evidence | 39 tests, 1,393 assertions | Passed against the current local testing image |
+| Current Docker image | Multi-stage Alpine 3.23 runtime, non-root user | Build and `/health` smoke test passed locally |
+| Isolated MySQL migrations | 20/20 migrations | Passed against disposable MySQL 8.0.46 |
+| Composer audits | Main and import lockfiles | 0 advisories; both commands exited 0 |
+| NPM audit | Main frontend `package-lock.json` | 0 vulnerabilities; exit 0 |
+| Trivy | Exact current runtime image; all severities | 0 findings; exit 0 with pinned Trivy 0.76.0 |
+| Local Kubernetes database | 20 migrations reported `Ran`; database Service resolved from the current Pod | Verified without re-running migrations against the preserved isolated PVC |
+| Local Kubernetes resources | Laravel/MySQL Ready, PVC Bound, Service endpoints Ready | Verified with the Laravel 12/Alpine image on `laravelops-smoke` |
+| Kubernetes HTTP smoke tests | `/` and `/health` returned 200 through Service and Ingress; anonymous `/panel` redirected to `/login` | Verified with the current local image |
 | Kustomize | Local and AWS overlays render | Static validation; AWS remains design-only |
-| GitLab CI | Pipeline `#2952606200` reached GitLab configuration validation | Rejected before jobs; corrected cache configuration not rerun |
-| Security findings | Composer, NPM, and Trivy findings remain | Release blocker |
+| GitLab CI | GitLab accepted the split cache and later executed jobs | Final local remediation has not run on a GitLab Runner |
 
 Detailed evidence is mapped in [docs/evidence-matrix.md](docs/evidence-matrix.md).
 
@@ -148,14 +151,14 @@ scripts/ci/test-required-gates.sh
 
 Local checks are not evidence of GitLab Runner execution.
 
-GitLab pipeline `#2952606200` exposed a platform-specific schema limit: `cache:key:files` accepts at most two paths. The Composer and NPM caches now use separate entries, keeping every cache key within that limit. A new branch or merge request pipeline is still required to validate the corrected configuration and execute the jobs on a real Runner.
+GitLab pipeline `#2952606200` exposed a platform-specific schema limit: `cache:key:files` accepts at most two paths. The Composer and NPM caches now use separate entries, and GitLab accepted that correction in a later run. A new branch or merge request pipeline is still required to validate the final dependency and image remediation on a real Runner.
 
 ## Repository map
 
 | Path | Purpose |
 | --- | --- |
 | `app/` | Main Laravel application, import application, tests, migrations, and lockfiles |
-| `docker/`, `Dockerfile` | NGINX, Supervisor, entrypoint, and multi-stage image |
+| `docker/`, `Dockerfile` | NGINX, PHP-FPM entrypoint, and multi-stage image |
 | `docker-compose.yml`, `scripts/local-up.sh` | Isolated local bootstrap |
 | `.gitlab-ci.yml`, `scripts/ci/` | Fail-closed pipeline and policy regression checks |
 | `k8s/base/` | Shared application resources |
@@ -169,11 +172,10 @@ GitLab pipeline `#2952606200` exposed a platform-specific schema limit: `cache:k
 
 ## Limitations and release blockers
 
-- Laravel 6, PHP 8.0, Node 16, and the Debian snapshot are legacy or unsupported components.
-- Known Composer, NPM, and container findings have not been fully remediated. The last recorded Trivy result was 1,717 HIGH and 58 CRITICAL findings; it was not rerun for the latest image.
-- The latest runtime image does not contain PHPUnit development dependencies, and the cached testing image has an older `composer.lock`.
-- The import application's independent dependency installation remains unverified.
-- No GitLab pipeline has executed the jobs successfully for the corrected configuration. Pipeline `#2952606200` stopped at configuration validation before creating jobs.
+- The local audits currently report zero Composer advisories, zero NPM vulnerabilities, and zero Trivy findings, but these results are time-bound and have not been reproduced by a GitLab Runner.
+- The separate import frontend still has a legacy `package.json` without a lockfile; it is excluded from the runtime image and remains a modernization backlog item.
+- The pinned Trivy 0.76.0 exact-image result must be reproduced by GitLab before a release decision.
+- No GitLab pipeline has completed `gate:required` for this final working tree.
 - No AWS deployment, Terraform plan/apply, Argo CD sync, production migration, or production smoke test has occurred.
 - AWS secret delivery, immutable ECR image publication, RDS wiring, ALB/DNS/TLS, shared sessions, and persistent uploads are not implemented and verified end to end.
 - Revocation of the previously exposed GitLab token and rotation of the old kubeconfig client credential remain unconfirmed.

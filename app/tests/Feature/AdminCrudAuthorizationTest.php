@@ -10,6 +10,7 @@ use App\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\EnforceCsrfToken;
 use Tests\TestCase;
 
@@ -21,7 +22,7 @@ class AdminCrudAuthorizationTest extends TestCase
         $this->assertSame(0, Artisan::call('migrate', ['--database' => 'sqlite', '--force' => true]));
     }
 
-    /** @dataProvider unauthorizedActors */
+    #[DataProvider('unauthorizedActors')]
     public function testUnauthorizedWritesCannotChangeRecordsOrUploadFiles($authenticated)
     {
         $blog = Blogs::create(['title' => 'Original title', 'content' => 'Original content']);
@@ -31,7 +32,7 @@ class AdminCrudAuthorizationTest extends TestCase
         Storage::fake('public');
 
         if ($authenticated) {
-            $this->actingAs(factory(User::class)->create());
+            $this->actingAs(User::factory()->create());
         }
 
         $requests = [
@@ -65,14 +66,14 @@ class AdminCrudAuthorizationTest extends TestCase
         $this->assertSame([], Storage::disk('public')->allFiles());
     }
 
-    public function unauthorizedActors()
+    public static function unauthorizedActors(): array
     {
         return ['guest' => [false], 'authenticated member' => [true]];
     }
 
     public function testAdminCanReadCreateUpdateAndDeleteWithValidCsrfTokens()
     {
-        $user = factory(User::class)->create();
+        $user = User::factory()->create();
         $user->is_admin = true;
         $user->save();
         $this->actingAs($user);

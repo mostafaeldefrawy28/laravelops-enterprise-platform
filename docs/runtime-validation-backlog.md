@@ -7,12 +7,9 @@ The local platform case study is complete. The following items block any product
 | P0 | Previously exposed GitLab credential revocation is unconfirmed | Repository owner confirms revocation for the specific credential and reviews relevant account/project audit events |
 | P0 | Old kubeconfig client credential rotation is unconfirmed | Cluster owner revokes or rotates the embedded client credential, issues a clean kubeconfig, and confirms affected access has been reviewed |
 | P0 | Remote Git history has not been verified for sensitive blobs | Authorized owner follows GitLab sensitive-blob procedures, verifies relevant refs/forks/backups, and records completion without exposing the blob |
-| P0 | Known Composer and NPM advisories remain | Fresh audits from locked dependencies complete; runtime-relevant HIGH/CRITICAL findings are remediated or formally risk accepted through an approved process |
-| P0 | Latest image has no current Trivy result | Scan the exact image digest; preserve the report; block release while HIGH/CRITICAL findings violate policy |
-| P0 | Legacy Laravel 6, PHP 8.0, Node 16, and Debian snapshot | Approved framework/runtime modernization plan, compatibility suite, supported base image, and materially reduced vulnerability report |
-| P0 | Corrected CI configuration has not completed a GitLab pipeline | After pipeline `#2952606200` was rejected before jobs because one cache key exceeded GitLab's two-file limit, a feature-branch or merge-request pipeline runs on an approved Docker-capable Runner and every required job plus `gate:required` completes successfully |
-| P1 | Latest image has not run a fresh PHPUnit suite | Build the testing target from the same source and lockfile as the runtime image; rerun main and import suites; retain JUnit reports |
-| P1 | Import application dependency installation is unverified | Resolve its own lockfile in isolation, audit it, and run its tests without borrowing dependencies from the main application |
+| P0 | Final remediation has not completed a GitLab pipeline | A feature-branch or merge-request pipeline runs on an approved Docker-capable Runner and every required job plus `gate:required` completes successfully |
+| P0 | Container scan needs GitLab confirmation | Reproduce the pinned Trivy 0.76.0 exact-image scan on the approved GitLab Runner and retain the report |
+| P1 | Import frontend has no dependency lockfile | Confirm whether it is still used; then retire it or generate a reviewed lockfile, build it independently, and add it to NPM audit coverage |
 | P1 | AWS overlay contains placeholders | Replace ECR digest, RDS endpoint, region, DNS, certificate, IAM role, and bucket placeholders through a reviewed environment configuration process |
 | P1 | Kubernetes secret delivery for AWS is missing | Implement and test External Secrets or Secrets Store CSI with least-privilege access; no plaintext Secret in Git |
 | P1 | Sessions are file-backed | Move sessions to a tested shared backend before increasing replicas beyond one |
@@ -29,8 +26,8 @@ The repository can be published as a portfolio case study only if its descriptio
 
 - local Docker Compose and Minikube validation were performed;
 - AWS and Argo CD behavior are design-only;
-- the latest image did not run a fresh PHPUnit suite;
-- vulnerabilities and legacy runtime upgrades remain open;
+- the current PHPUnit, Composer, NPM, migration, health, and Trivy results were produced locally;
+- GitLab has not reproduced the final remediation;
 - credential rotation is not yet confirmed;
 - no production deployment occurred.
 
