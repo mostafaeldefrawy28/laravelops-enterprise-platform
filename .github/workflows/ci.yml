@@ -1,0 +1,96 @@
+name: CI
+
+# GitHub Actions mirror of the validation subset of .gitlab-ci.yml.
+# No publication or deployment jobs, matching the GitLab CI policy.
+# The full fail-closed gate (MySQL migrations, import-app tests, Trivy,
+# dependency audits) still lives in .gitlab-ci.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject tracked runtime secret files
+        run: |
+          files="$(git ls-files | grep -E '(^|/)\.env($|\.)|kubeconfig.*\.ya?ml$' | grep -vE '(^|/)\.env\.example$' || true)"
+          if [ -n "$files" ]; then
+            echo "Tracked runtime secret or kubeconfig file detected:"
+            echo "$files"
+            exit 1
+          fi
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          tools: composer
+      - name: Validate Composer manifests
+        run: |
+          composer validate --working-dir=app --strict --no-check-publish
+          composer validate --working-dir=app/import --strict --no-check-publish
+      - name: Lint PHP syntax
+        run: find app -path '*/vendor' -prune -o -path '*/node_modules' -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+      - name: Parse YAML files
+        run: |
+          python3 -m pip install --quiet PyYAML
+          python3 - <<'PY'
+          import glob, sys, yaml
+          files = [f for f in glob.glob('**/*.y*ml', recursive=True)
+                   if not f.startswith(('app/vendor/', 'app/node_modules/'))]
+          for f in files:
+              list(yaml.safe_load_all(open(f)))
+          print(f"Validated {len(files)} YAML files.")
+          PY
+      - uses: ludeeus/action-shellcheck@2.0.0
+        with:
+          scandir: scripts
+      - uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+      - name: Terraform format and validate
+        run: |
+          terraform -chdir=terraform fmt -check -recursive -diff
+          terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly -no-color
+          terraform -chdir=terraform validate -no-color
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build testing image and run main PHPUnit suite
+        run: |
+          docker build --target testing --tag laravelops-ci-test .
+          docker run --rm \
+            -e APP_ENV=testing \
+            -e APP_KEY=base64:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI= \
+            -e DB_CONNECTION=sqlite \
+            -e DB_DATABASE=:memory: \
+            laravelops-ci-test --colors=never
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Build frontend assets
+        run: |
+          npm --prefix app ci --no-audit --no-fund
+          npm --prefix app run production

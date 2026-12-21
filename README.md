@@ -151,6 +151,8 @@ scripts/ci/test-required-gates.sh
 
 Local checks are not evidence of GitLab Runner execution.
 
+A GitHub Actions workflow (`.github/workflows/ci.yml`) mirrors the validation subset — secret-file check, Composer validation, PHP/YAML/shell/Dockerfile lint, Terraform format/validate, the main PHPUnit suite in the testing image, and the frontend build — for the GitHub copy of this repository. It has no publication or deployment jobs. The full fail-closed gate remains the GitLab pipeline above.
+
 GitLab pipeline `#2952606200` exposed a platform-specific schema limit: `cache:key:files` accepts at most two paths. The Composer and NPM caches now use separate entries, and GitLab accepted that correction in a later run. A new branch or merge request pipeline is still required to validate the final dependency and image remediation on a real Runner.
 
 ## Repository map
@@ -161,6 +163,7 @@ GitLab pipeline `#2952606200` exposed a platform-specific schema limit: `cache:k
 | `docker/`, `Dockerfile` | NGINX, PHP-FPM entrypoint, and multi-stage image |
 | `docker-compose.yml`, `scripts/local-up.sh` | Isolated local bootstrap |
 | `.gitlab-ci.yml`, `scripts/ci/` | Fail-closed pipeline and policy regression checks |
+| `.github/workflows/ci.yml` | GitHub Actions mirror of the validation subset |
 | `k8s/base/` | Shared application resources |
 | `k8s/overlays/local/` | Runtime-validated Minikube overlay with MySQL and NGINX Ingress |
 | `k8s/overlays/aws/` | Design-only EKS/RDS/ECR/ALB integration placeholders |

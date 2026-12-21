@@ -2,7 +2,7 @@
 
 ## What this repository is
 
-LaravelOps Enterprise Platform: a legacy Laravel 6 CMS modernized to Laravel 12.70 (locked v12.70.0) on PHP 8.3.35 and Node 22.23.3, shipped as one multi-stage Alpine 3.23 image that runs NGINX plus PHP-FPM as non-root `www-data` on port 8080 with a `HEALTHCHECK` on `/health`. There are two Laravel applications: `app/` (main) and `app/import/` (a separate import app with its own `composer.lock` and `phpunit.xml`). CI is GitLab CI, not GitHub Actions. Kubernetes is Kustomize; `terraform/` is a static AWS design that has never been applied.
+LaravelOps Enterprise Platform: a legacy Laravel 6 CMS modernized to Laravel 12.70 (locked v12.70.0) on PHP 8.3.35 and Node 22.23.3, shipped as one multi-stage Alpine 3.23 image that runs NGINX plus PHP-FPM as non-root `www-data` on port 8080 with a `HEALTHCHECK` on `/health`. There are two Laravel applications: `app/` (main) and `app/import/` (a separate import app with its own `composer.lock` and `phpunit.xml`). CI is GitLab CI (`.gitlab-ci.yml`, the full fail-closed gate) plus a GitHub Actions workflow (`.github/workflows/ci.yml`) mirroring the validation subset for the GitHub copy at `github.com/mostafaeldefrawy28/laravelops-enterprise-platform`. Kubernetes is Kustomize; `terraform/` is a static AWS design that has never been applied.
 
 ## Hard rules
 
@@ -12,7 +12,7 @@ LaravelOps Enterprise Platform: a legacy Laravel 6 CMS modernized to Laravel 12.
 - Do not apply `k8s/overlays/aws` and do not run `terraform apply`. Both are design-only; the blockers are listed in `k8s/README.md` and `docs/runtime-validation-backlog.md`.
 - Keep the Deployment at one replica. Sessions use the file driver and uploads are `emptyDir`; scaling out before adding a shared session backend is a correctness bug, not a tuning choice.
 - Do not add an un-locked install for `app/import`. It resolves its own `composer.lock` inside the test image.
-- `.agents/` and `.codex/` are gitignored here. Anything you create under `.agents/` stays local unless that ignore rule is changed deliberately.
+- `.agents/skills/` is tracked so the review skill moves with the repo. Other `.agents/` state and `.codex/` stay gitignored.
 
 ## Commands (all present in this repo; nothing runs on the host)
 

@@ -1,6 +1,10 @@
 # Laravel app
 .git/
-.agents/
+# Agent skills are tracked so they move with the repo; other local agent
+# state stays ignored.
+.agents/*
+!.agents/skills/
+!.agents/skills/**
 .codex/
 .env
 .env.*
@@ -18,6 +22,17 @@ app/bootstrap/cache/*.php
 app/.env
 app/.env.*
 !app/.env.example
+app/import/vendor/
+app/import/node_modules/
+app/import/.env
+app/import/.env.*
+!app/import/.env.example
+# CI caches and reports
+.cache/
+build/
+# Database dumps must never be committed
+*.sql
+*.dump
 .phpunit.result.cache
 Homestead.json
 Homestead.yaml

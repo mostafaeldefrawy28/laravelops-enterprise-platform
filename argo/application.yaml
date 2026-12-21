@@ -8,7 +8,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://gitlab.com/defo14/laravelops-enterprise-platform.git
+    repoURL: https://github.com/mostafaeldefrawy28/laravelops-enterprise-platform.git
     targetRevision: main
     path: k8s/overlays/aws
   destination:
