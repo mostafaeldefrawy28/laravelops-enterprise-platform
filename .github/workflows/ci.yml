@@ -22,7 +22,7 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Reject tracked runtime secret files
         run: |
           files="$(git ls-files | grep -E '(^|/)\.env($|\.)|kubeconfig.*\.ya?ml$' | grep -vE '(^|/)\.env\.example$' || true)"
@@ -71,7 +71,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build testing image and run main PHPUnit suite
         run: |
           docker build --target testing --tag laravelops-ci-test .
@@ -85,8 +85,8 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
