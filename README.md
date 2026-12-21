@@ -1,5 +1,8 @@
 # LaravelOps Enterprise Platform
 
+[![CI](https://github.com/mostafaeldefrawy28/laravelops-enterprise-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/mostafaeldefrawy28/laravelops-enterprise-platform/actions/workflows/ci.yml)
+
+
 An evidence-based modernization case study that moves a legacy Laravel 6 CMS to Laravel 12, PHP 8.3, Node 22, and an Alpine 3.23 runtime. The repository demonstrates administrative authorization, reproducible local containers, fail-closed CI policy, Kubernetes overlays, and AWS infrastructure design while keeping unverified and production-blocking work explicit.
 
 ## Executive summary
