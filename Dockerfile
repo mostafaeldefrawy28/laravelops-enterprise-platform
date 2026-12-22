@@ -77,24 +77,25 @@ RUN mkdir -p /tmp/nginx \
     && sed -i 's/^user = /; user = /; s/^group = /; group = /' /usr/local/etc/php-fpm.d/www.conf \
     && chmod +x /usr/local/bin/entrypoint.sh
 
-USER www-data
+# Use the numeric UID and GID assigned to www-data above.
+USER 33:33
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1
+    CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["serve"]
 
 # Optional test image; the default final image keeps production dependencies.
 FROM application AS testing
 HEALTHCHECK NONE
-USER root
+USER 0
 # The test-only image installs Composer tooling so the independent import
 # application can resolve its own checked-in lock file during CI.
 # hadolint ignore=DL3018
 RUN apk add --no-cache git unzip
 COPY --from=composer:2.7@sha256:cb3483dc851665462a66c59982577dfbbde0ae2059e8b5550c2f49f44b8c333e /usr/bin/composer /usr/bin/composer
 COPY --from=composer-testing --chown=www-data:www-data /var/www/vendor/ ./vendor/
-USER www-data
+USER 33:33
 ENTRYPOINT ["php", "vendor/bin/phpunit"]
 CMD []
 
