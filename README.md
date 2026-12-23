@@ -188,6 +188,20 @@ GitLab pipeline `#2952606200` exposed a platform-specific schema limit: `cache:k
 
 See [docs/runtime-validation-backlog.md](docs/runtime-validation-backlog.md) for explicit exit criteria.
 
+## Design decisions & trade-offs
+
+- The Laravel upgrade retains the existing CMS and isolates the separate import application with its own Composer lockfile. This preserves the migration path and import tests while leaving two dependency sets to maintain.
+- A digest-pinned multi-stage image combines NGINX and PHP-FPM under a non-root runtime. This simplifies packaging the web application, while both processes share one container lifecycle and resource boundary.
+- Docker Compose generates local configuration and persists MySQL and application storage. That supports repeatable local work, while Kubernetes currently needs external storage and a shared session backend before scaling.
+- The Kubernetes Deployment stays at one replica because file sessions and ephemeral uploads are local to the pod. This avoids inconsistent state between replicas but limits availability and horizontal scaling.
+- GitLab CI requires all mandatory validations and security scans, with a GitHub validation subset. This keeps publication and deployment under operator control, while the full GitLab gate and AWS runtime remain to be exercised.
+
+## What I would do next
+
+- Reproduce the entire fail-closed GitLab gate on an actual runner and record the dependency and image scan results.
+- Implement and test persistent uploads and shared session storage before enabling multiple replicas.
+- Validate import data handling and approved migrations, then exercise the AWS overlay with external Secrets, TLS and rollback and backup procedures.
+
 ## Portfolio documentation
 
 - [Portfolio case study](docs/portfolio-case-study.md)
