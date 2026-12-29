@@ -72,7 +72,7 @@ The Kubernetes application remains at one replica because sessions use the file 
 - Laravel session authentication plus a `manage-cms` gate backed by `users.is_admin`.
 - Authentication and authorization coverage for administrative CRUD operations in the main and import applications.
 - No public administrator registration path.
-- Laravel 12.70 on PHP 8.3.35, PHPUnit 11.5, Node 22.23.3, and an Alpine 3.23 runtime.
+- Laravel 12.77.0 for the main app and 12.70.0 for the import app, pinned in their respective Composer lockfiles. The stack uses PHP 8.3.35, PHPUnit 11.5, Node 22.23.3, and an Alpine 3.23 runtime.
 - Pinned container base images and dependency lockfiles; build-only packages stay outside the runtime image.
 - Non-root Laravel runtime behind NGINX and PHP-FPM.
 - Docker Compose bootstrap with generated local-only configuration, isolated MySQL, health checks, and persistent volumes.
